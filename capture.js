@@ -102,7 +102,9 @@ window.VegasCapture=window.VegasCapture||(()=>{
     let f=null;const slow=setTimeout(()=>{if(!f&&!stop)st.textContent='Đang tải bộ nhận diện (chỉ lần đầu)…';},400);
     f=await loading;clearTimeout(slow);if(stop)return;
     tip.hidden=true;
-    const opt=detOpts(f),good=[];let turnL=false,turnR=false,t0=0,faceSeen=0,lastMsg='';
+    const opt=detOpts(f),good=[];let turnL=false,turnR=false,t0=0,faceSeen=0,lastMsg='',photo='',photoScore=0,shots=0;
+    // Ảnh bằng chứng: chụp khung nhìn thẳng rõ nhất (240 px, JPEG ~20 KB) để giám sát xem lại
+    const snap=sc=>{if(shots>=6||sc<photoScore+.02)return;try{const c=document.createElement('canvas'),k=240/(video.videoWidth||480);c.width=240;c.height=Math.round((video.videoHeight||640)*k);c.getContext('2d').drawImage(video,0,0,c.width,c.height);photo=c.toDataURL('image/jpeg',.62);photoScore=sc;shots++;}catch(e){}};
     const say=m=>{if(m!==lastMsg){st.textContent=m;lastMsg=m;}};
     say('Đặt mặt vào khung oval, nhìn thẳng camera…');
     while(!stop){
@@ -121,7 +123,7 @@ window.VegasCapture=window.VegasCapture||(()=>{
       else if(Math.abs(cx-.5)>.22||Math.abs(cy-.5)>.24)why='Đưa mặt vào giữa khung oval.';
       else if(Math.abs(p.roll)>14)why='Giữ đầu thẳng, đừng nghiêng.';
       else if(r.detection.score<(detector==='ssd'?.75:.6))why='Hình chưa rõ — tìm chỗ đủ sáng, bỏ khẩu trang / kính râm.';
-      else if(Math.abs(p.yaw)<.12&&p.ear>.2){ok1=true;good.push({d:Array.from(r.descriptor),s:r.detection.score});}
+      else if(Math.abs(p.yaw)<.12&&p.ear>.2){ok1=true;good.push({d:Array.from(r.descriptor),s:r.detection.score});snap(r.detection.score);}
      }else why=t0&&Date.now()-faceSeen<1200?'Giữ mặt trong khung…':'Chưa thấy khuôn mặt — đưa mặt vào khung, quay về phía đèn.';
      oval.classList.toggle('ok',ok1);oval.classList.toggle('warn',!!r&&!ok1&&!need);
      arrL.classList.toggle('on',need==='left');arrR.classList.toggle('on',need==='right');
@@ -131,7 +133,7 @@ window.VegasCapture=window.VegasCapture||(()=>{
      const left=t0?Math.max(0,SCAN_MS-(Date.now()-t0)):SCAN_MS;fg.setAttribute('stroke-dashoffset',(157.1*left/SCAN_MS).toFixed(1));num.textContent=Math.ceil(left/1000);
      if(t0)say(need==='left'?'Quay mặt sang TRÁI ‹':need==='right'?'Giờ quay mặt sang PHẢI ›':why||(good.length<MIN_GOOD?'Nhìn thẳng camera, giữ yên…':'Xong — nhìn thẳng camera…'));
      // Đủ mẫu + đã quay 2 bên → xong ngay, không cần chờ hết giờ
-     if(good.length>=MIN_GOOD&&turnL&&turnR){cleanup();return ok(pack(good));}
+     if(good.length>=MIN_GOOD&&turnL&&turnR){cleanup();return ok({...pack(good),photo});}
      if(t0&&left<=0){
       const reason=!turnL||!turnR?'Chưa thấy bạn quay mặt sang '+(!turnL?'trái':'phải')+' (để chống dùng ảnh).':'Chưa đủ khung hình rõ ('+good.length+'/'+MIN_GOOD+').';
       stop=true;clearInterval(gpsTimer);arrL.classList.remove('on');arrR.classList.remove('on');
@@ -154,8 +156,26 @@ window.VegasCapture=window.VegasCapture||(()=>{
   const r=v=>v.map(x=>Math.round(x*1e5)/1e5);
   return {descriptor:r(mean(keep.map(x=>x.d))),samples:keep.map(x=>r(x.d)),live:true,quality:{frames:good.length,detector}};
  }
+ // Bắt buộc có quyền vị trí trước khi quét (29/11/2026): chưa hỏi → hiện nút "Cho phép vị trí" để điện thoại hỏi quyền;
+ // đã chặn / tắt GPS → dừng, hướng dẫn bật lại (không chấm khi chưa có vị trí — tránh chấm sai cơ sở)
+ const LOC_HELP=/iPhone|iPad|iPod/i.test(navigator.userAgent||'')?'iPhone: Cài đặt › Quyền riêng tư & Bảo mật › Dịch vụ định vị: BẬT › Safari (hoặc Chrome) › "Khi dùng ứng dụng" và bật "Vị trí chính xác". Sau đó tải lại trang.':'Android: bật Vị trí (GPS) ở thanh thông báo; trong Chrome bấm biểu tượng ổ khóa/cài đặt cạnh địa chỉ › Quyền › Vị trí › Cho phép. Sau đó tải lại trang.';
+ async function ensureLocation(){
+  if(!navigator.geolocation)throw new Error('Thiết bị không hỗ trợ định vị nên không chấm công được.');
+  let state='';try{state=(await navigator.permissions.query({name:'geolocation'})).state;}catch(e){}
+  if(state==='denied')throw new Error('Web chưa được phép dùng vị trí nên không chấm công được. '+LOC_HELP);
+  const get=()=>new Promise((ok,bad)=>navigator.geolocation.getCurrentPosition(ok,e=>bad(new Error(e.code===1?'Bạn chưa cho phép vị trí nên không chấm công được. '+LOC_HELP:'Không lấy được vị trí — hãy BẬT Vị trí (GPS) trên điện thoại rồi thử lại. '+LOC_HELP)),{enableHighAccuracy:true,timeout:20000,maximumAge:0}));
+  if(state==='granted')return get();
+  // Chưa hỏi: hiện hộp giải thích + nút để điện thoại bật hộp xin quyền (một số máy chỉ hỏi khi người dùng bấm)
+  const o=document.createElement('div');o.setAttribute('role','dialog');o.style.cssText='position:fixed;inset:0;z-index:2147483600;display:grid;place-items:center;background:rgba(10,4,6,.86);padding:16px;font:15px system-ui,-apple-system,"Segoe UI",sans-serif;color:#fff';
+  o.innerHTML='<div style="width:min(380px,100%);background:#1a1014;border-radius:20px;padding:20px;display:grid;gap:12px;text-align:center;line-height:1.45"><div style="font-size:34px">📍</div><b style="font-size:17px">Cho phép vị trí để chấm công</b><span style="color:#e3cbd2">Web cần vị trí chính xác của điện thoại để xác nhận bạn đang ở cơ sở. Bấm nút bên dưới, rồi chọn <b>Cho phép</b> (Allow).</span><small style="color:#c9a9b3">Nếu máy hỏi "Vị trí chính xác", hãy BẬT.</small><div style="display:flex;gap:8px"><button type="button" data-x style="flex:1;border:1px solid #6b4a57;background:transparent;color:#fff;border-radius:12px;padding:12px;font:inherit">Hủy</button><button type="button" data-ok style="flex:2;border:0;background:#8B1A2E;color:#fff;border-radius:12px;padding:12px;font:inherit;font-weight:600">Cho phép vị trí</button></div><p data-st style="margin:0;color:#ffc27a;font-size:13px"></p></div>';
+  document.body.append(o);
+  try{return await new Promise((ok,bad)=>{o.querySelector('[data-x]').onclick=()=>bad(new Error('Chưa cho phép vị trí nên chưa chấm công.'));
+   o.querySelector('[data-ok]').onclick=e=>{e.target.disabled=true;e.target.textContent='Đang lấy vị trí…';get().then(ok,bad);};});}
+  finally{o.remove();}
+ }
  async function run(opts={}){
   if(opts.preload){await loadFace();return {};}
+  if(opts.gps&&opts.face)await ensureLocation();
   const g=opts.gps?watchGps():null,ipTask=opts.gps||opts.ip?ip():Promise.resolve({});
   let face={};
   if(opts.face)face=await scanFace(opts.title,g).catch(async e=>{if(g)await g.stop();throw e;});
