@@ -7,7 +7,7 @@
 window.VegasCapture=window.VegasCapture||(()=>{
  const LIB='https://cdn.jsdelivr.net/npm/@vladmandic/face-api@1.7.14/dist/face-api.js',MODELS='https://cdn.jsdelivr.net/npm/@vladmandic/face-api@1.7.14/model';
  const WASM='https://cdn.jsdelivr.net/npm/@tensorflow/tfjs-backend-wasm@4.21.0/dist/';
- const SCAN_MS=5000,MIN_GOOD=4,MAX_SAMPLES=12;
+ const SCAN_MS=5000,MIN_GOOD=4,MAX_SAMPLES=12,YAW_TURN=.16;
  let ready=null,detector='ssd';
  const loadScript=src=>new Promise((ok,bad)=>{if(window.faceapi)return ok();const s=document.createElement('script');s.src=src;s.onload=ok;s.onerror=()=>bad(new Error('Không tải được bộ nhận diện khuôn mặt. Kiểm tra mạng.'));document.head.append(s);});
  // Máy không có WebGL thì dùng WASM rồi CPU
@@ -143,21 +143,26 @@ window.VegasCapture=window.VegasCapture||(()=>{
     say('Đặt mặt vào khung oval, nhìn thẳng camera…');
     while(!stop){
      if(video.readyState<2){await new Promise(r=>setTimeout(r,50));continue;}
-     const r=await f.detectSingleFace(video,opt).withFaceLandmarks().withFaceDescriptor();if(stop)break;
+     // Chỉ dò mặt + 68 điểm mỗi khung (nhanh); mô tả 128 chiều chỉ tính ở khung nhìn thẳng hợp lệ → lúc quay đầu máy bắt kịp hơn (01/12/2026)
+     const r=await f.detectSingleFace(video,opt).withFaceLandmarks();if(stop)break;
      const vw=video.videoWidth||640,vh=video.videoHeight||480;
      let ok1=false,why='',need='';
      if(r){const b=r.detection.box,p=pose(r.landmarks),cx=(b.x+b.width/2)/vw,cy=(b.y+b.height/2)/vh;
       if(!t0)t0=Date.now();faceSeen=Date.now();
       // Ảnh camera trước chưa lật: người dùng quay sang TRÁI của họ → mũi lệch về bên phải ảnh (yaw dương)
-      if(good.length>=2&&p.yaw>.2)turnL=true;
-      if(turnL&&p.yaw<-.2)turnR=true;
-      need=good.length<2?'':!turnL?'left':!turnR?'right':'';
+      // Sửa lỗi "đã quay mà báo chưa quay" (01/12/2026): nhận quay trái / phải theo THỨ TỰ BẤT KỲ, ngưỡng góc thấp hơn (~20°),
+      // tính ngay khi đã có 1 khung nhìn thẳng (trước đây bắt buộc trái trước rồi phải, cần 2 khung thẳng, ngưỡng cao)
+      if(good.length>=1&&p.yaw>YAW_TURN)turnL=true;
+      if(good.length>=1&&p.yaw<-YAW_TURN)turnR=true;
+      need=good.length<1?'':!turnL?'left':!turnR?'right':'';
       if(b.width<vw*.26)why='Đưa mặt lại gần camera hơn.';
       else if(b.width>vw*.88)why='Lùi ra xa một chút.';
       else if(Math.abs(cx-.5)>.22||Math.abs(cy-.5)>.24)why='Đưa mặt vào giữa khung oval.';
       else if(Math.abs(p.roll)>14)why='Giữ đầu thẳng, đừng nghiêng.';
       else if(r.detection.score<(detector==='ssd'?.75:.6))why='Hình chưa rõ — tìm chỗ đủ sáng, bỏ khẩu trang / kính râm.';
-      else if(Math.abs(p.yaw)<.12&&p.ear>.2){ok1=true;good.push({d:Array.from(r.descriptor),s:r.detection.score});snap(r.detection.score);}
+      else if(Math.abs(p.yaw)<.12&&p.ear>.2){// cắt mặt + tính mô tả ĐÚNG như withFaceDescriptor() của thư viện (căn dlib) để khớp mẫu đã đăng ký trước đây
+       const fc=(await f.extractFaces(video,[r.landmarks.align(null,{useDlibAlignment:true})]))[0],desc=await f.nets.faceRecognitionNet.computeFaceDescriptor(fc);if(stop)break;
+       ok1=true;good.push({d:Array.from(desc),s:r.detection.score});snap(r.detection.score);}
      }else why=t0&&Date.now()-faceSeen<1200?'Giữ mặt trong khung…':'Chưa thấy khuôn mặt — đưa mặt vào khung, quay về phía đèn.';
      oval.classList.toggle('ok',ok1);oval.classList.toggle('warn',!!r&&!ok1&&!need);
      arrL.classList.toggle('on',need==='left');arrR.classList.toggle('on',need==='right');
@@ -165,7 +170,7 @@ window.VegasCapture=window.VegasCapture||(()=>{
      chip('left').classList.toggle('on',turnL);chip('left').textContent=turnL?'Quay trái ✓':'Quay trái';
      chip('right').classList.toggle('on',turnR);chip('right').textContent=turnR?'Quay phải ✓':'Quay phải';
      const left=t0?Math.max(0,SCAN_MS-(Date.now()-t0)):SCAN_MS;if(!noLimit)fg.setAttribute('stroke-dashoffset',(157.1*left/SCAN_MS).toFixed(1));num.textContent=Math.ceil(left/1000);
-     if(t0)say(need==='left'?'Quay mặt sang TRÁI ‹':need==='right'?'Giờ quay mặt sang PHẢI ›':why||(good.length<MIN_GOOD?'Nhìn thẳng camera, giữ yên…':'Xong — nhìn thẳng camera…'));
+     if(t0)say(need==='left'?'Quay mặt sang TRÁI ‹ (quay từ từ, vẫn thấy 2 mắt)':need==='right'?'Giờ quay mặt sang PHẢI › (quay từ từ, vẫn thấy 2 mắt)':why||(good.length<MIN_GOOD?'Nhìn thẳng camera, giữ yên…':'Xong — nhìn thẳng camera…'));
      // Đủ mẫu + đã quay 2 bên → xong ngay, không cần chờ hết giờ
      if(good.length>=MIN_GOOD&&turnL&&turnR){cleanup();return ok({...pack(good),photo});}
      if(t0&&left<=0&&!noLimit){
@@ -217,7 +222,8 @@ window.VegasCapture=window.VegasCapture||(()=>{
   if(opts.gps&&opts.face)await ensureLocation();
   const g=opts.gps?watchGps():null,ipTask=opts.gps||opts.ip?ip():Promise.resolve({});
   let face={};
-  if(opts.face)face=await scanFace(opts.title,g).catch(async e=>{if(g)await g.stop();throw e;});
+  // Không giới hạn 5 giây cho mọi lần quét (đăng ký khuôn mặt + chấm công) — làm đủ bước là đạt (01/12/2026)
+  if(opts.face)face=await scanFace(opts.title,g,true).catch(async e=>{if(g)await g.stop();throw e;});
   // Chấm công: sau 5 giây quét mặt chờ thêm tối đa 10 giây tới khi GPS đạt ±10 m.
   // "Lấy vị trí hiện tại" (cài tọa độ cơ sở): chờ tối đa 20 giây tới khi đạt ±5 m để tọa độ gốc thật chuẩn.
   const pos=g?await g.stop(opts.face?10000:20000,opts.face?10:5):{};
