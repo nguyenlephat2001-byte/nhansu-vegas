@@ -23,10 +23,25 @@ iframe{position:fixed;inset:0;width:100%;height:100%;border:0;display:block}@med
 </style>
 </head>
 <body>
+<script>
+/* Bắt buộc mở bằng trình duyệt của điện thoại (Chrome/Safari): chặn trình duyệt trong Zalo, Facebook, Messenger, Instagram, TikTok, Line, WeChat… */
+(function(){var ua=navigator.userAgent||"";if(!/Zalo|FBAN|FBAV|FB_IAB|FBIOS|Messenger|Instagram|Line\/|MicroMessenger|TikTok|musical_ly|BytedanceWebview|KAKAOTALK|; wv\)/i.test(ua))return;
+window.VG_INAPP=true;var url=location.href,android=/Android/i.test(ua),ios=/iPhone|iPad|iPod/i.test(ua);
+var intent="intent://"+location.host+location.pathname+location.search+location.hash+"#Intent;scheme=https;package=com.android.chrome;S.browser_fallback_url="+encodeURIComponent(url)+";end";
+if(android){try{location.href=intent;}catch(e){}}
+function show(){var a=document.getElementById("app");if(a)a.remove();var f=document.querySelector(".fallback");if(f)f.remove();document.body.style.overflow="auto";
+var d=document.createElement("div");d.className="vg-inapp";d.innerHTML='<div class="vg-box"><img src="/icon-192.png" alt="" width="64" height="64"><h1>Mở bằng trình duyệt của điện thoại</h1><p>Cổng Nhân sự Vegas Group <b>không dùng được</b> trong Zalo / Facebook / Messenger. Vui lòng mở bằng '+(ios?'<b>Safari</b>':'<b>Chrome</b>')+' để đăng nhập, chấm công và dùng camera.</p>'+
+(android?'<a class="vg-btn" href="'+intent.replace(/"/g,"&quot;")+'">Mở bằng Chrome</a>':'<ol><li>Bấm nút <b>⋯</b> (góc trên/dưới bên phải màn hình)</li><li>Chọn <b>Mở bằng trình duyệt</b> / <b>Mở trong Safari</b></li></ol>')+
+'<button type="button" class="vg-copy">Sao chép đường link</button><p class="vg-url">'+location.host+location.pathname+'</p><small>Hoặc mở Chrome/Safari rồi gõ <b>nhansu.karaokevegas.vn</b></small></div>';
+document.body.appendChild(d);d.querySelector(".vg-copy").onclick=function(){var b=this;function ok(){b.textContent="Đã sao chép — dán vào Chrome/Safari";}
+if(navigator.clipboard&&navigator.clipboard.writeText)navigator.clipboard.writeText(url).then(ok,function(){prompt("Sao chép đường link:",url);});else prompt("Sao chép đường link:",url);};}
+var st=document.createElement("style");st.textContent='.vg-inapp{position:fixed;inset:0;z-index:99;display:flex;align-items:center;justify-content:center;padding:20px;background:#f8f0f3;font:15px/1.5 system-ui,-apple-system,sans-serif;color:#2a1a20;overflow:auto}.vg-box{max-width:380px;width:100%;background:#fff;border-radius:18px;padding:28px 22px;text-align:center;box-shadow:0 8px 30px rgba(139,26,51,.12)}.vg-box img{border-radius:14px}.vg-box h1{font-size:20px;margin:12px 0 8px;color:#8b1a33}.vg-box ol{text-align:left;margin:12px 0;padding-left:22px}.vg-btn,.vg-copy{display:block;width:100%;box-sizing:border-box;margin-top:12px;padding:13px;border-radius:12px;font:600 15px system-ui,sans-serif;text-decoration:none;cursor:pointer}.vg-btn{background:#8b1a33;color:#fff;border:0}.vg-copy{background:#fff;color:#8b1a33;border:1.5px solid #8b1a33}.vg-url{margin:10px 0 4px;color:#6b4a57;word-break:break-all;font-size:13px}.vg-box small{color:#6b4a57}';
+document.head.appendChild(st);if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",show);else show();})();
+</script>
 <p class="fallback">Đang mở Cổng Nhân sự… Nếu không hiện, <a href="https://script.google.com/macros/s/AKfycbyHmMAtOxa7DDv5kYE1Y-Al8uLskgEk2fzC7ho-_huiEwYqGaPMasmWbTOCiIIAOByv/exec">bấm vào đây</a>.</p>
 <iframe id="app" title="Cổng Nhân sự Vegas Group" allow="clipboard-read; clipboard-write; fullscreen; camera; geolocation"></iframe>
 <script>
-(function(){
+(function(){if(window.VG_INAPP)return;
 // Chặn phóng to bằng cử chỉ (iOS Safari bỏ qua user-scalable=no)
 ["gesturestart","gesturechange"].forEach(function(t){document.addEventListener(t,function(e){e.preventDefault();},{passive:false});});
 var EXEC="https://script.google.com/macros/s/AKfycbyHmMAtOxa7DDv5kYE1Y-Al8uLskgEk2fzC7ho-_huiEwYqGaPMasmWbTOCiIIAOByv/exec";
