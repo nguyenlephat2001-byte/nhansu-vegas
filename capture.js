@@ -88,6 +88,7 @@ window.VegasCapture=window.VegasCapture||(()=>{
     Dùng BarcodeDetector có sẵn của trình duyệt (Android Chrome); máy không có (iPhone) thì dùng jsQR. Chỉ nhận mã "VEGASCC:…". */
  const JSQR='https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js';
  let jsqrReady=null;const loadJsQR=()=>jsqrReady||(jsqrReady=new Promise((ok,bad)=>{if(window.jsQR)return ok();const s=document.createElement('script');s.src=JSQR;s.onload=ok;s.onerror=()=>{jsqrReady=null;bad(new Error('Không tải được bộ đọc mã QR. Kiểm tra mạng.'));};document.head.append(s);}));
+ let lastCdp='';
  function scanQR(title){
   const o=overlay(title||'Quét mã QR tại quầy'),st=o.querySelector('.vc-st'),tip=o.querySelector('.vc-tip'),video=o.querySelector('video');
   o.querySelector('.vc-ring').remove();o.querySelector('.vc-chips').remove();o.querySelectorAll('.vc-arrow').forEach(x=>x.remove());
@@ -104,13 +105,20 @@ window.VegasCapture=window.VegasCapture||(()=>{
     video.srcObject=stream;await video.play().catch(()=>{});
     let det=null;try{if('BarcodeDetector' in window&&(await BarcodeDetector.getSupportedFormats()).includes('qr_code'))det=new BarcodeDetector({formats:['qr_code']});}catch(e){}
     if(!det)await loadJsQR();
-    st.textContent='Đang tìm mã QR…';
+    st.textContent='Đang tìm mã QR…';let qrSeen='',cdpSeen='',qrAt=0,jsN=0;lastCdp='';
     const c=document.createElement('canvas'),ctx=c.getContext('2d',{willReadFrequently:true});
     while(!stop){
      if(video.readyState>=2){let text='';
-      try{if(det){const r=await det.detect(video);text=r[0]&&r[0].rawValue||'';}
-       else{const w=Math.min(640,video.videoWidth||640),h=Math.round(w*(video.videoHeight||480)/(video.videoWidth||640));c.width=w;c.height=h;ctx.drawImage(video,0,0,w,h);const r=window.jsQR(ctx.getImageData(0,0,w,h).data,w,h,{inversionAttempts:'dontInvert'});text=r&&r.data||'';}}catch(e){}
-      if(text){if(/^VEGASCC:[A-Z0-9]{2,10}:[0-9a-f]{20}$/.test(text.trim())){frame.classList.add('ok');st.textContent='✓ Đã nhận mã';await new Promise(r=>setTimeout(r,350));done();return ok(text.trim());}
+      try{if(det){const r=await det.detect(video);for(const x of r){const v=String(x.rawValue||'').trim();if(/^VEGASCDP:/.test(v))cdpSeen=v;else if(!text)text=v;}}
+       else{const w=Math.min(640,video.videoWidth||640),h=Math.round(w*(video.videoHeight||480)/(video.videoWidth||640));c.width=w;c.height=h;ctx.drawImage(video,0,0,w,h);
+        // jsQR chỉ đọc 1 mã/lần: luân phiên cả khung · nửa trái · nửa phải để đọc được cả QR lẫn ô CDP đặt cạnh nhau
+        const part=(jsN++)%3,x0=part===2?Math.floor(w/2):0,ww=part===0?w:Math.ceil(w/2);const r=window.jsQR(ctx.getImageData(x0,0,ww,h).data,ww,h,{inversionAttempts:'dontInvert'});text=r&&r.data||'';}}catch(e){}
+      if(/^VEGASCDP:/.test(text.trim())){cdpSeen=text.trim();text='';}
+      if(/^VEGASCC:[A-Z0-9]{2,10}:[0-9a-f]{20}$/.test(text.trim()))qrSeen=text.trim();
+      // 06/12/2026: đọc cả ô CDP (mã VEGASCDP) — đã có QR thì chờ thêm tối đa 4 giây để đọc CDP, quá thì đi tiếp (CDP chưa bắt buộc)
+      if(qrSeen){if(!qrAt)qrAt=Date.now();frame.classList.add('ok');st.textContent=cdpSeen?'✓ Đã nhận mã QR và ô CDP':'✓ Đã nhận mã QR · đang đọc ô CDP…';
+       if(cdpSeen||Date.now()-qrAt>4000){lastCdp=cdpSeen;await new Promise(r=>setTimeout(r,350));done();return ok(qrSeen);}}
+      else if(text){
        st.textContent='Đây không phải mã chấm công của Vegas — hãy quét mã dán tại quầy.';}}
      await new Promise(r=>setTimeout(r,120));
     }
@@ -216,7 +224,7 @@ window.VegasCapture=window.VegasCapture||(()=>{
   if(opts.preload){const p=[loadFace()];if(opts.qr&&!('BarcodeDetector' in window))p.push(loadJsQR());await Promise.all(p);return {};}
   // Chế độ QR (30/11/2026): mã QR dán tại quầy + IP wifi + khuôn mặt (không GPS, không giới hạn 5 giây)
   // Quy trình 4 bước (06/12/2026): bước 2 chỉ quét QR + ô CDP bằng camera sau (camera tắt hẳn khi xong); bước 3 gọi {face:true} riêng
-  if(opts.qrOnly){const ipTask=ip();loadFace().catch(()=>{});const qr=await scanQR(opts.title||'Bước 2 · Quét QR + CDP tại quầy');return {qr,...await ipTask};}
+  if(opts.qrOnly){const ipTask=ip();loadFace().catch(()=>{});const qr=await scanQR(opts.title||'Bước 2 · Quét QR + CDP tại quầy');return {qr,cdp:lastCdp,...await ipTask};}
   if(opts.qr){const ipTask=ip();loadFace().catch(()=>{});
    const qr=await scanQR('Bước 1/2 · Quét mã QR tại quầy');
    const face=await scanFace('Bước 2/2 · Xác nhận khuôn mặt',null,true);
