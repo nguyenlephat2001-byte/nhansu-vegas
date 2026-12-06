@@ -228,7 +228,7 @@ window.VegasCapture=window.VegasCapture||(()=>{
   if(opts.preload){const p=[loadFace()];if(opts.qr&&!('BarcodeDetector' in window))p.push(loadJsQR());await Promise.all(p);return {};}
   // Chế độ QR (30/11/2026): mã QR dán tại quầy + IP wifi + khuôn mặt (không GPS, không giới hạn 5 giây)
   // Quy trình 4 bước (06/12/2026): bước 2 chỉ quét QR + ô CDP bằng camera sau (camera tắt hẳn khi xong); bước 3 gọi {face:true} riêng
-  if(opts.qrOnly){const ipTask=ip();const qr=await scanQR(opts.title||'Bước 2 · Quét QR + CDP tại quầy');loadFace().catch(()=>{}); /* tải mô hình khuôn mặt SAU khi quét xong — không giành CPU/mạng lúc mở camera */return {qr,cdp:lastCdp,...await ipTask};}
+  if(opts.qrOnly){const qr=await scanQR(opts.title||'Bước 2 · Quét QR + CDP tại quầy');loadFace().catch(()=>{}); /* tải mô hình khuôn mặt SAU khi quét xong — không giành CPU/mạng lúc mở camera */return {qr,cdp:lastCdp};} /* không lấy IP nữa: Wi-Fi = nhân sự xác nhận ở bước 1 */
   if(opts.qr){const ipTask=ip();loadFace().catch(()=>{});
    const qr=await scanQR('Bước 1/2 · Quét mã QR tại quầy');
    const face=await scanFace('Bước 2/2 · Xác nhận khuôn mặt',null,true);
