@@ -42,7 +42,9 @@ window.VegasCapture=window.VegasCapture||(()=>{
    let w=0,la=0,lo=0;good.forEach(x=>{const k=1/Math.max(1,x.accuracy)**2;w+=k;la+=x.lat*k;lo+=x.lng*k;});
    return {lat:la/w,lng:lo/w,accuracy:best,gpsFixes:fixes.length};}};
  }
- const ip=()=>Promise.race([fetch('https://api.ipify.org?format=json').then(r=>r.json()).then(j=>({ip:j.ip})).catch(()=>({})),new Promise(ok=>setTimeout(()=>ok({}),5000))]);
+ // Lấy IP mạng công cộng (IPv4) để máy chủ đối soát Wi-Fi cơ sở; nguồn chính lỗi thì thử nguồn dự phòng
+ const ipOnce=(url,pick,ms)=>Promise.race([fetch(url,{cache:'no-store'}).then(pick),new Promise(ok=>setTimeout(()=>ok(''),ms))]).catch(()=>'');
+ const ip=async()=>{let v=await ipOnce('https://api.ipify.org?format=json',r=>r.json().then(j=>j.ip||''),5000);if(!/^[0-9.]{7,15}$/.test(v||''))v=String(await ipOnce('https://ipv4.icanhazip.com',r=>r.text(),4000)).trim();return /^[0-9.]{7,15}$/.test(v)?{ip:v}:{};};
  // ---- Hình học khuôn mặt từ 68 điểm ----
  const dist=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y);
  const ear=e=>(dist(e[1],e[5])+dist(e[2],e[4]))/(2*dist(e[0],e[3])); // tỉ lệ mở mắt (Eye Aspect Ratio)
