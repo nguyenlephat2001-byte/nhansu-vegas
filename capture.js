@@ -93,7 +93,8 @@ window.VegasCapture=window.VegasCapture||(()=>{
   const o=overlay(title||'Quét mã QR tại quầy'),st=o.querySelector('.vc-st'),tip=o.querySelector('.vc-tip'),video=o.querySelector('video');
   o.querySelector('.vc-ring').remove();o.querySelector('.vc-chips').remove();o.querySelectorAll('.vc-arrow').forEach(x=>x.remove());
   video.style.transform='none';const frame=o.querySelector('.vc-oval');frame.className='vc-qrbox';
-  o.querySelector('style').textContent+='.vc-qrbox{position:absolute;inset:18% 14%;border-radius:18px;box-shadow:0 0 0 9999px rgba(0,0,0,.45);border:3px solid rgba(255,255,255,.75)}.vc-qrbox.ok{border-color:#3ddc84}';
+  // 06/12/2026: khung quét NGANG, rộng — đủ chứa QR địa điểm + ô CDP đặt cạnh nhau
+  o.querySelector('style').textContent+='.vc-box{width:min(640px,100%)}.vc-cam{aspect-ratio:16/10}.vc-qrbox{position:absolute;inset:10% 4%;border-radius:18px;box-shadow:0 0 0 9999px rgba(0,0,0,.45);border:3px solid rgba(255,255,255,.75)}.vc-qrbox.ok{border-color:#3ddc84}';
   tip.textContent='Đưa cả mã QR và ô CDP bên cạnh vào trong khung.';tip.hidden=false;
   let stream=null,stop=false;const done=()=>{stop=true;stream?.getTracks().forEach(t=>t.stop());o.remove();};
   return new Promise(async(ok,bad)=>{
