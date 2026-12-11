@@ -1,13 +1,14 @@
 'use strict';
 /* Chấm công: quét khuôn mặt (face-api.js · SSD MobileNet v1 + 68 điểm + mô tả 128 chiều) + vị trí GPS + IP wifi.
-   Dùng chung cho trang ngoài nhansu.karaokevegas.vn (capture.js) và trong web.
+   Phục vụ cả trang web (gas) lẫn trang bọc ngoài nhansu.karaokevegas.vn (chỉ nhúng iframe, không có bản riêng).
    VegasCapture.run({face, gps, title}) → Promise<{descriptor?, samples?, live?, quality?, lat?, lng?, accuracy?, gpsFixes?, ip?}>
-   Quét 5 giây: lấy mẫu khi nhìn thẳng (mặt đủ lớn, rõ nét), bắt buộc quay mặt trái rồi phải (chống ảnh / màn hình),
-   gửi ~10 mẫu để máy chủ so từng mẫu. GPS theo dõi suốt thời gian quét, giữ điểm có sai số nhỏ nhất. */
+   Quét tối đa 20 giây: chỉ cần NHÌN THẲNG (mặt đủ lớn, rõ nét) — không bắt quay trái/phải (11/12/2026, theo yêu cầu),
+   gửi ~10 mẫu để máy chủ so với Face ID đã đăng ký của chính tài khoản đang đăng nhập. Hết giờ mà chưa đủ mẫu thì dừng
+   hẳn và hiện nút Thử lại/Hủy kèm lý do cụ thể (không treo vô hạn). GPS theo dõi suốt thời gian quét, giữ điểm sai số nhỏ nhất. */
 window.VegasCapture=window.VegasCapture||(()=>{
  const LIB='https://cdn.jsdelivr.net/npm/@vladmandic/face-api@1.7.14/dist/face-api.js',MODELS='https://cdn.jsdelivr.net/npm/@vladmandic/face-api@1.7.14/model';
  const WASM='https://cdn.jsdelivr.net/npm/@tensorflow/tfjs-backend-wasm@4.21.0/dist/';
- const SCAN_MS=5000,MIN_GOOD=4,MAX_SAMPLES=12,YAW_TURN=.16;
+ const SCAN_MS=20000,QR_MS=30000,MIN_GOOD=4,MAX_SAMPLES=12;
  let ready=null,detector='ssd';
  const loadScript=src=>new Promise((ok,bad)=>{if(window.faceapi)return ok();const s=document.createElement('script');s.src=src;s.onload=ok;s.onerror=()=>bad(new Error('Không tải được bộ nhận diện khuôn mặt. Kiểm tra mạng.'));document.head.append(s);});
  // Máy không có WebGL thì dùng WASM rồi CPU
@@ -56,7 +57,7 @@ window.VegasCapture=window.VegasCapture||(()=>{
  async function getCam(){
   clearTimeout(camIdle);
   if(camAlive()){camStream.getVideoTracks().forEach(t=>t.enabled=true);return camStream;}
-  camStream=await navigator.mediaDevices.getUserMedia({video:{facingMode:'user',width:{ideal:720},height:{ideal:960}},audio:false});return camStream;
+  camStream=await navigator.mediaDevices.getUserMedia({video:{facingMode:'user',width:{ideal:480},height:{ideal:640}},audio:false});return camStream;
  }
  function releaseCam(){if(!camStream)return;camStream.getVideoTracks().forEach(t=>t.enabled=false);clearTimeout(camIdle);camIdle=setTimeout(()=>{camStream?.getTracks().forEach(t=>t.stop());camStream=null;},180000);}
  addEventListener('pagehide',()=>{camStream?.getTracks().forEach(t=>t.stop());camStream=null;});
@@ -75,14 +76,12 @@ window.VegasCapture=window.VegasCapture||(()=>{
    '.vc-oval{position:absolute;inset:10% 15% 14%;border-radius:50%;box-shadow:0 0 0 9999px rgba(0,0,0,.38);border:3px solid rgba(255,255,255,.5);transition:border-color .2s}.vc-oval.ok{border-color:#3ddc84}.vc-oval.warn{border-color:#ffb347}'+
    '.vc-ring{position:absolute;right:10px;top:10px;width:58px;height:58px}.vc-ring circle{fill:none;stroke-width:5}.vc-ring .bg{stroke:rgba(255,255,255,.2)}.vc-ring .fg{stroke:#3ddc84;stroke-linecap:round;transform:rotate(-90deg);transform-origin:50% 50%;transition:stroke-dashoffset .2s linear}'+
    '.vc-ring text{fill:#fff;font:700 17px system-ui;text-anchor:middle;dominant-baseline:central}'+
-   '.vc-arrow{position:absolute;top:50%;width:64px;height:64px;margin-top:-32px;border-radius:50%;background:rgba(139,26,46,.85);display:none;place-items:center;font-size:34px;font-weight:700;animation:vcp 0.9s ease-in-out infinite}.vc-arrow.l{left:8px}.vc-arrow.r{right:8px}.vc-arrow.on{display:grid}'+
-   '@keyframes vcp{0%,100%{transform:translateX(0)}50%{transform:translateX(var(--dx,0))}}.vc-arrow.l{--dx:-8px}.vc-arrow.r{--dx:8px}@media(prefers-reduced-motion:reduce){.vc-arrow{animation:none}}'+
    '.vc-chips{display:flex;gap:6px;justify-content:center;flex-wrap:wrap}.vc-chip{font-size:12.5px;padding:4px 10px;border-radius:999px;background:#2a1c22;color:#d9c2c9}.vc-chip.on{background:#1f3d2c;color:#7ff0a8}.vc-chip.bad{background:#3d2a1a;color:#ffc27a}'+
    '.vc-st{min-height:40px;margin:0;color:#f1d7dd;line-height:1.4}.vc-tip{margin:0;font-size:12.5px;color:#c9a9b3;line-height:1.4}.vc-btns{display:flex;gap:8px}.vc-btns button{flex:1;border:1px solid #6b4a57;background:transparent;color:#fff;border-radius:12px;padding:11px;font:inherit;cursor:pointer}.vc-btns .vc-retry{background:#8B1A2E;border-color:#8B1A2E}</style>'+
-   '<div class="vc-box" role="dialog" aria-label="Quét khuôn mặt"><h3></h3><div class="vc-cam"><video playsinline muted autoplay></video><span class="vc-oval"></span><span class="vc-arrow l" aria-hidden="true">‹</span><span class="vc-arrow r" aria-hidden="true">›</span>'+
+   '<div class="vc-box" role="dialog" aria-label="Quét khuôn mặt"><h3></h3><div class="vc-cam"><video playsinline muted autoplay></video><span class="vc-oval"></span>'+
    '<svg class="vc-ring" viewBox="0 0 58 58" aria-hidden="true"><circle class="bg" cx="29" cy="29" r="25"/><circle class="fg" cx="29" cy="29" r="25" stroke-dasharray="157.1" stroke-dashoffset="157.1"/><text x="29" y="29">'+Math.round(SCAN_MS/1000)+'</text></svg></div>'+
-   '<div class="vc-chips"><span class="vc-chip" data-c="face">Khuôn mặt</span><span class="vc-chip" data-c="left">Quay trái</span><span class="vc-chip" data-c="right">Quay phải</span><span class="vc-chip" data-c="gps" hidden>Vị trí</span></div>'+
-   '<p class="vc-st" role="status" aria-live="polite">Đang mở camera…</p><p class="vc-tip" hidden></p><div class="vc-btns"><button type="button" class="vc-x">Hủy</button></div></div>';
+   '<div class="vc-chips"><span class="vc-chip" data-c="face">Khuôn mặt</span><span class="vc-chip" data-c="gps" hidden>Vị trí</span></div>'+
+   '<p class="vc-st" role="status" aria-live="polite">Đang chuẩn bị…</p><p class="vc-tip" hidden></p><div class="vc-btns"><button type="button" class="vc-x">Hủy</button></div></div>';
   o.querySelector('h3').textContent=title||'Quét khuôn mặt';document.body.append(o);return o;
  }
  // Quét 5 giây: nhìn thẳng (lấy mẫu) → quay mặt sang trái → sang phải (chống ảnh / video giả). Trả {descriptor, samples, live, quality}
@@ -93,7 +92,7 @@ window.VegasCapture=window.VegasCapture||(()=>{
  let lastCdp='';
  function scanQR(title){
   const o=overlay(title||'Quét mã QR tại quầy'),st=o.querySelector('.vc-st'),tip=o.querySelector('.vc-tip'),video=o.querySelector('video');
-  o.querySelector('.vc-ring').remove();o.querySelector('.vc-chips').remove();o.querySelectorAll('.vc-arrow').forEach(x=>x.remove());
+  o.querySelector('.vc-ring').remove();o.querySelector('.vc-chips').remove();
   video.style.transform='none';const frame=o.querySelector('.vc-oval');frame.className='vc-qrbox';
   // 06/12/2026: khung quét NGANG, rộng — đủ chứa QR địa điểm + ô CDP đặt cạnh nhau
   o.querySelector('style').textContent+='.vc-box{width:min(640px,100%)}.vc-cam{aspect-ratio:16/10}.vc-qrbox{position:absolute;inset:10% 4%;border-radius:18px;box-shadow:0 0 0 9999px rgba(0,0,0,.45);border:3px solid rgba(255,255,255,.75)}.vc-qrbox.ok{border-color:#3ddc84}';
@@ -109,9 +108,16 @@ window.VegasCapture=window.VegasCapture||(()=>{
     video.srcObject=stream;await video.play().catch(()=>{});
     let det=null;try{if('BarcodeDetector' in window&&(await BarcodeDetector.getSupportedFormats()).includes('qr_code'))det=new BarcodeDetector({formats:['qr_code']});}catch(e){}
     if(!det)await loadJsQR();
-    st.textContent='Đang tìm mã QR…';let qrSeen='',cdpSeen='',qrAt=0,jsN=0;lastCdp='';
+    st.textContent='Đang tìm mã QR…';let qrSeen='',cdpSeen='',qrAt=0,jsN=0,tQ0=Date.now();lastCdp='';
     const c=document.createElement('canvas'),ctx=c.getContext('2d',{willReadFrequently:true});
     while(!stop){
+     // Chưa tìm thấy mã sau 30 giây → dừng hẳn, hiện lý do + Thử lại/Hủy (tránh treo vô hạn khi camera/ánh sáng không đọc được mã) (11/12/2026)
+     if(Date.now()-tQ0>QR_MS){stop=true;stream?.getTracks().forEach(t=>t.stop());
+      st.textContent='Chưa đọc được mã QR sau 30 giây. Kiểm tra ánh sáng / khoảng cách rồi bấm "Thử lại".';
+      const btns=o.querySelector('.vc-btns'),retry=document.createElement('button');retry.type='button';retry.className='vc-retry';retry.textContent='Thử lại';btns.append(retry);
+      retry.onclick=()=>{o.remove();scanQR(title).then(ok,bad);};
+      o.querySelector('.vc-x').onclick=()=>{o.remove();bad(new Error('Đã hủy quét mã QR.'));};
+      return;}
      if(video.readyState>=2){let text='';
       try{if(det){const r=await det.detect(video);for(const x of r){const v=String(x.rawValue||'').trim();if(/^VEGASCDP:/.test(v))cdpSeen=v;else if(!text)text=v;}}
        else{const w=Math.min(640,video.videoWidth||640),h=Math.round(w*(video.videoHeight||480)/(video.videoWidth||640));c.width=w;c.height=h;ctx.drawImage(video,0,0,w,h);
@@ -129,11 +135,9 @@ window.VegasCapture=window.VegasCapture||(()=>{
    }catch(e){done();bad(new Error(e&&e.name==='NotAllowedError'?'Bạn chưa cho phép dùng camera. Mở cài đặt trang web (biểu tượng ổ khóa cạnh địa chỉ) › Camera › Cho phép.':e.message||'Không mở được camera.'));}
   });
  }
- async function scanFace(title,g,noLimit){
+ async function scanFace(title,g){
   const o=overlay(title),st=o.querySelector('.vc-st'),tip=o.querySelector('.vc-tip'),video=o.querySelector('video'),oval=o.querySelector('.vc-oval'),fg=o.querySelector('.vc-ring .fg'),num=o.querySelector('.vc-ring text');
-  const arrL=o.querySelector('.vc-arrow.l'),arrR=o.querySelector('.vc-arrow.r');
   const chip=k=>o.querySelector('[data-c="'+k+'"]');let stream=null,stop=false,gpsTimer=null;
-  if(noLimit)o.querySelector('.vc-ring').remove(); // chế độ QR: không đếm ngược, làm đủ bước là đạt
   if(g){chip('gps').hidden=false;gpsTimer=setInterval(()=>{const f=g.fixes;if(!f.length)return;const a=Math.round(Math.min(...f.map(x=>x.accuracy)));const c=chip('gps');c.textContent='Vị trí ±'+a+' m';c.classList.toggle('on',a<=10);c.classList.toggle('bad',a>10);},500);}
   const cleanup=()=>{stop=true;clearInterval(gpsTimer);releaseCam();o.remove();};
   return new Promise(async(ok,bad)=>{
@@ -145,51 +149,44 @@ window.VegasCapture=window.VegasCapture||(()=>{
     const s=await getCam();clearTimeout(ask);
     if(stop){releaseCam();return;}
     stream=s;video.srcObject=stream;await video.play().catch(()=>{});
-    let f=null;const slow=setTimeout(()=>{if(!f&&!stop)st.textContent='Đang tải bộ nhận diện (chỉ lần đầu)…';},400);
+    let f=null;const slow=setTimeout(()=>{if(!f&&!stop)st.textContent='Đang chuẩn bị (tải bộ nhận diện lần đầu)…';},400);
     f=await loading;clearTimeout(slow);if(stop)return;
     tip.hidden=true;
-    const opt=detOpts(f),good=[];let turnL=false,turnR=false,t0=0,faceSeen=0,lastMsg='',photo='',photoScore=0,shots=0;
-    // Ảnh bằng chứng: chụp khung nhìn thẳng rõ nhất (240 px, JPEG ~20 KB) để giám sát xem lại
-    const snap=sc=>{if(shots>=6||sc<photoScore+.02)return;try{const c=document.createElement('canvas'),k=240/(video.videoWidth||480);c.width=240;c.height=Math.round((video.videoHeight||640)*k);c.getContext('2d').drawImage(video,0,0,c.width,c.height);photo=c.toDataURL('image/jpeg',.62);photoScore=sc;shots++;}catch(e){}};
+    // Đếm giờ bắt đầu ngay khi camera sẵn sàng (không chờ thấy mặt) — tránh treo vô hạn nếu camera/ánh sáng không bắt được mặt (11/12/2026)
+    const opt=detOpts(f),good=[],t0=Date.now();let faceSeen=0,lastMsg='',photo='',photoScore=0,shots=0;
+    // Ảnh bằng chứng: chụp khung nhìn thẳng rõ nhất, cạnh dài ~640px, nén JPEG nhắm 50–120 KB để giám sát xem lại (11/12/2026)
+    const snap=sc=>{if(shots>=6||sc<photoScore+.02)return;try{
+      const c=document.createElement('canvas'),k=640/(video.videoWidth||480);c.width=640;c.height=Math.round((video.videoHeight||640)*k);c.getContext('2d').drawImage(video,0,0,c.width,c.height);
+      let q=.72,u=c.toDataURL('image/jpeg',q);while(u.length>160000&&q>0.35){q-=.12;u=c.toDataURL('image/jpeg',q);}
+      photo=u;photoScore=sc;shots++;}catch(e){}};
     const say=m=>{if(m!==lastMsg){st.textContent=m;lastMsg=m;}};
     say('Đặt mặt vào khung oval, nhìn thẳng camera…');
     while(!stop){
      if(video.readyState<2){await new Promise(r=>setTimeout(r,50));continue;}
-     // Chỉ dò mặt + 68 điểm mỗi khung (nhanh); mô tả 128 chiều chỉ tính ở khung nhìn thẳng hợp lệ → lúc quay đầu máy bắt kịp hơn (01/12/2026)
      const r=await f.detectSingleFace(video,opt).withFaceLandmarks();if(stop)break;
      const vw=video.videoWidth||640,vh=video.videoHeight||480;
-     let ok1=false,why='',need='';
+     let ok1=false,why='';
      if(r){const b=r.detection.box,p=pose(r.landmarks),cx=(b.x+b.width/2)/vw,cy=(b.y+b.height/2)/vh;
-      if(!t0)t0=Date.now();faceSeen=Date.now();
-      // Ảnh camera trước chưa lật: người dùng quay sang TRÁI của họ → mũi lệch về bên phải ảnh (yaw dương)
-      // Sửa lỗi "đã quay mà báo chưa quay" (01/12/2026): nhận quay trái / phải theo THỨ TỰ BẤT KỲ, ngưỡng góc thấp hơn (~20°),
-      // tính ngay khi đã có 1 khung nhìn thẳng (trước đây bắt buộc trái trước rồi phải, cần 2 khung thẳng, ngưỡng cao)
-      if(good.length>=1&&p.yaw>YAW_TURN)turnL=true;
-      if(good.length>=1&&p.yaw<-YAW_TURN)turnR=true;
-      need=good.length<1?'':!turnL?'left':!turnR?'right':'';
+      faceSeen=Date.now();
       if(b.width<vw*.26)why='Đưa mặt lại gần camera hơn.';
       else if(b.width>vw*.88)why='Lùi ra xa một chút.';
       else if(Math.abs(cx-.5)>.22||Math.abs(cy-.5)>.24)why='Đưa mặt vào giữa khung oval.';
       else if(Math.abs(p.roll)>14)why='Giữ đầu thẳng, đừng nghiêng.';
       else if(r.detection.score<(detector==='ssd'?.75:.6))why='Hình chưa rõ — tìm chỗ đủ sáng, bỏ khẩu trang / kính râm.';
-      else if(Math.abs(p.yaw)<.12&&p.ear>.2){// cắt mặt + tính mô tả ĐÚNG như withFaceDescriptor() của thư viện (căn dlib) để khớp mẫu đã đăng ký trước đây
+      else if(Math.abs(p.yaw)<.12&&p.ear>.2){// cắt mặt + tính mô tả ĐÚNG như withFaceDescriptor() của thư viện (căn dlib) để khớp mẫu đã đăng ký trước đây — chỉ nhìn thẳng, không bắt quay đầu (11/12/2026)
        const fc=(await f.extractFaces(video,[r.landmarks.align(null,{useDlibAlignment:true})]))[0],desc=await f.nets.faceRecognitionNet.computeFaceDescriptor(fc);if(stop)break;
        ok1=true;good.push({d:Array.from(desc),s:r.detection.score});snap(r.detection.score);}
-     }else why=t0&&Date.now()-faceSeen<1200?'Giữ mặt trong khung…':'Chưa thấy khuôn mặt — đưa mặt vào khung, quay về phía đèn.';
-     oval.classList.toggle('ok',ok1);oval.classList.toggle('warn',!!r&&!ok1&&!need);
-     arrL.classList.toggle('on',need==='left');arrR.classList.toggle('on',need==='right');
+     }else why=Date.now()-faceSeen<1200&&faceSeen?'Giữ mặt trong khung…':'Chưa thấy khuôn mặt — đưa mặt vào khung, quay về phía đèn.';
+     oval.classList.toggle('ok',ok1);oval.classList.toggle('warn',!!r&&!ok1);
      chip('face').classList.toggle('on',good.length>=MIN_GOOD);chip('face').textContent='Khuôn mặt '+Math.min(good.length,MIN_GOOD)+'/'+MIN_GOOD;
-     chip('left').classList.toggle('on',turnL);chip('left').textContent=turnL?'Quay trái ✓':'Quay trái';
-     chip('right').classList.toggle('on',turnR);chip('right').textContent=turnR?'Quay phải ✓':'Quay phải';
-     const left=t0?Math.max(0,SCAN_MS-(Date.now()-t0)):SCAN_MS;if(!noLimit)fg.setAttribute('stroke-dashoffset',(157.1*left/SCAN_MS).toFixed(1));num.textContent=Math.ceil(left/1000);
-     if(t0)say(need==='left'?'Quay mặt sang TRÁI ‹ (quay từ từ, vẫn thấy 2 mắt)':need==='right'?'Giờ quay mặt sang PHẢI › (quay từ từ, vẫn thấy 2 mắt)':why||(good.length<MIN_GOOD?'Nhìn thẳng camera, giữ yên…':'Xong — nhìn thẳng camera…'));
-     // Đủ mẫu + đã quay 2 bên → xong ngay, không cần chờ hết giờ
-     if(good.length>=MIN_GOOD&&turnL&&turnR){cleanup();return ok({...pack(good),photo});}
-     if(t0&&left<=0&&!noLimit){
-      const reason=!turnL||!turnR?'Chưa thấy bạn quay mặt sang '+(!turnL?'trái':'phải')+' (để chống dùng ảnh).':'Chưa đủ khung hình rõ ('+good.length+'/'+MIN_GOOD+').';
-      stop=true;clearInterval(gpsTimer);arrL.classList.remove('on');arrR.classList.remove('on');
-      st.textContent=reason+' Bấm "Quét lại": nhìn thẳng, rồi quay trái, quay phải.';
-      const btns=o.querySelector('.vc-btns'),retry=document.createElement('button');retry.type='button';retry.className='vc-retry';retry.textContent='Quét lại';btns.append(retry);
+     const left=Math.max(0,SCAN_MS-(Date.now()-t0));fg.setAttribute('stroke-dashoffset',(157.1*left/SCAN_MS).toFixed(1));num.textContent=Math.ceil(left/1000);
+     say(why||(good.length<MIN_GOOD?'Nhìn thẳng camera, giữ yên…':'Đang đối chiếu…'));
+     if(good.length>=MIN_GOOD){cleanup();return ok({...pack(good),photo});}
+     if(left<=0){
+      const reason=!faceSeen?'Không nhận ra khuôn mặt (kiểm tra ánh sáng / camera).':'Chưa đủ khung hình rõ ('+good.length+'/'+MIN_GOOD+').';
+      stop=true;clearInterval(gpsTimer);
+      st.textContent=reason+' Bấm "Thử lại" để quét tiếp, hoặc "Hủy".';
+      const btns=o.querySelector('.vc-btns'),retry=document.createElement('button');retry.type='button';retry.className='vc-retry';retry.textContent='Thử lại';btns.append(retry);
       retry.onclick=()=>{o.remove();scanFace(title,g).then(ok,bad);};
       o.querySelector('.vc-x').onclick=()=>{releaseCam();o.remove();bad(new Error('Đã hủy quét khuôn mặt.'));};
       return;
@@ -231,13 +228,14 @@ window.VegasCapture=window.VegasCapture||(()=>{
   if(opts.qrOnly){const qr=await scanQR(opts.title||'Bước 2 · Quét QR + CDP tại quầy');loadFace().catch(()=>{}); /* tải mô hình khuôn mặt SAU khi quét xong — không giành CPU/mạng lúc mở camera */return {qr,cdp:lastCdp};} /* không lấy IP nữa: Wi-Fi = nhân sự xác nhận ở bước 1 */
   if(opts.qr){const ipTask=ip();loadFace().catch(()=>{});
    const qr=await scanQR('Bước 1/2 · Quét mã QR tại quầy');
-   const face=await scanFace('Bước 2/2 · Xác nhận khuôn mặt',null,true);
+   // Camera sau đã dừng hẳn ở scanQR (done() đã gọi) — chờ thêm 1 nhịp để máy giải phóng phần cứng trước khi mở camera trước (11/12/2026)
+   await new Promise(r=>setTimeout(r,300));
+   const face=await scanFace('Bước 2/2 · Xác nhận khuôn mặt',null);
    return {...face,qr,...await ipTask};}
   if(opts.gps&&opts.face)await ensureLocation();
   const g=opts.gps?watchGps():null,ipTask=opts.gps||opts.ip?ip():Promise.resolve({});
   let face={};
-  // Không giới hạn 5 giây cho mọi lần quét (đăng ký khuôn mặt + chấm công) — làm đủ bước là đạt (01/12/2026)
-  if(opts.face)face=await scanFace(opts.title,g,true).catch(async e=>{if(g)await g.stop();throw e;});
+  if(opts.face)face=await scanFace(opts.title,g).catch(async e=>{if(g)await g.stop();throw e;});
   // Chấm công: sau 5 giây quét mặt chờ thêm tối đa 10 giây tới khi GPS đạt ±10 m.
   // "Lấy vị trí hiện tại" (cài tọa độ cơ sở): chờ tối đa 20 giây tới khi đạt ±5 m để tọa độ gốc thật chuẩn.
   const pos=g?await g.stop(opts.face?10000:20000,opts.face?10:5):{};
