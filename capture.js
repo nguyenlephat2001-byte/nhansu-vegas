@@ -9,7 +9,9 @@ window.VegasCapture=window.VegasCapture||(()=>{
  const LIB='https://cdn.jsdelivr.net/npm/@vladmandic/face-api@1.7.14/dist/face-api.js',MODELS='https://cdn.jsdelivr.net/npm/@vladmandic/face-api@1.7.14/model';
  const WASM='https://cdn.jsdelivr.net/npm/@tensorflow/tfjs-backend-wasm@4.21.0/dist/';
  const SCAN_MS=20000,QR_MS=30000,CAM_OPEN_MS=15000,MIN_GOOD=4,MAX_SAMPLES=12;
- let ready=null,detector='ssd';
+ let ready=null,detector='ssd',backend='';
+ const UA=navigator.userAgent||'',IOS=/iPhone|iPad|iPod/i.test(UA)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);
+ const LOWMEM=!!(navigator.deviceMemory&&navigator.deviceMemory<=2);
  // Một số máy yếu/Android rẻ tiền: getUserMedia có thể treo vô hạn, không bao giờ resolve/reject (12/12/2026).
  // Đặt giới hạn thời gian mở camera; nếu quá giờ coi như lỗi, và nếu promise gốc lỡ về sau thì tự dừng camera đó luôn (tránh giữ phần cứng, gây mở lại cũng bị kẹt).
  function openCamWithTimeout(constraints,ms){
@@ -20,14 +22,20 @@ window.VegasCapture=window.VegasCapture||(()=>{
  }
  const loadScript=src=>new Promise((ok,bad)=>{if(window.faceapi)return ok();const s=document.createElement('script');s.src=src;s.onload=ok;s.onerror=()=>bad(new Error('Không tải được bộ nhận diện khuôn mặt. Kiểm tra mạng.'));document.head.append(s);});
  // Máy không có WebGL thì dùng WASM rồi CPU
- const pickBackend=async tf=>{try{tf.setWasmPaths&&tf.setWasmPaths(WASM);}catch(e){}for(const b of ['webgl','wasm','cpu']){try{if(await tf.setBackend(b)){await tf.ready();if(tf.getBackend()===b)return b;}}catch(e){}}throw new Error('Thiết bị không chạy được bộ nhận diện khuôn mặt.');};
+ // 12/12/2026: WebGL chỉ có số thực 16-bit (iPhone đời cũ, Android giá rẻ) làm mô hình tính SAI mà không báo lỗi → 'Chưa thấy khuôn mặt' dù mặt rõ. Bỏ qua WebGL đó, dùng WASM.
+ const glOk=tf=>{try{return !!tf.env().getBool('WEBGL_RENDER_FLOAT32_CAPABLE');}catch(e){return false;}};
+ const pickBackend=async(tf,skip)=>{try{tf.setWasmPaths&&tf.setWasmPaths(WASM);}catch(e){}for(const b of ['webgl','wasm','cpu']){if(skip&&skip.indexOf(b)>=0)continue;try{if(await tf.setBackend(b)){await tf.ready();if(tf.getBackend()!==b)continue;if(b==='webgl'&&!glOk(tf))continue;return b;}}catch(e){}}throw new Error('Thiết bị không chạy được bộ nhận diện khuôn mặt.');};
  // Bộ dò SSD MobileNet v1 chính xác hơn TinyFaceDetector; máy yếu (CPU) thì dùng Tiny cho kịp 10 giây
- const loadFace=()=>ready||(ready=(async()=>{await loadScript(LIB);const f=window.faceapi,backend=await pickBackend(f.tf);
+ // Máy yếu (RAM ≤2 GB, chạy CPU, hoặc iPhone chạy WASM) dùng bộ dò Tiny nhẹ hơn ~5 MB; bộ tạo mô tả 128 chiều giữ nguyên nên vẫn khớp mẫu đã đăng ký
+ const loadNets=async f=>{
   const nets=[f.nets.faceLandmark68Net.loadFromUri(MODELS),f.nets.faceRecognitionNet.loadFromUri(MODELS)];
-  if(backend==='cpu'){detector='tiny';nets.push(f.nets.tinyFaceDetector.loadFromUri(MODELS));}
-  else{nets.push(f.nets.ssdMobilenetv1.loadFromUri(MODELS).catch(()=>new Promise(r=>setTimeout(r,800)).then(()=>f.nets.ssdMobilenetv1.loadFromUri(MODELS))).catch(async()=>{detector='tiny';await f.nets.tinyFaceDetector.loadFromUri(MODELS);}));}
+  if(backend==='cpu'||LOWMEM||(backend==='wasm'&&IOS)){detector='tiny';nets.push(f.nets.tinyFaceDetector.loadFromUri(MODELS));}
+  else{detector='ssd';nets.push(f.nets.ssdMobilenetv1.loadFromUri(MODELS).catch(()=>new Promise(r=>setTimeout(r,800)).then(()=>f.nets.ssdMobilenetv1.loadFromUri(MODELS))).catch(async()=>{detector='tiny';await f.nets.tinyFaceDetector.loadFromUri(MODELS);}));}
   await Promise.all(nets);
-  try{const c=document.createElement('canvas');c.width=c.height=160;await f.detectSingleFace(c,detOpts(f)).withFaceLandmarks();await f.computeFaceDescriptor(c);}catch(e){}return f;})().catch(e=>{ready=null;throw e;}));
+  try{const c=document.createElement('canvas');c.width=c.height=160;await f.detectSingleFace(c,detOpts(f)).withFaceLandmarks();await f.computeFaceDescriptor(c);}catch(e){}};
+ const loadFace=()=>ready||(ready=(async()=>{await loadScript(LIB);const f=window.faceapi;backend=await pickBackend(f.tf);await loadNets(f);return f;})().catch(e=>{ready=null;throw e;}));
+ // Đang quét mà WebGL không thấy mặt dù khung hình sáng rõ → chuyển hẳn sang WASM (ổn định trên mọi máy) và nạp lại mô hình
+ const toWasm=async f=>{backend=await pickBackend(f.tf,['webgl']);await loadNets(f);};
  const detOpts=f=>detector==='ssd'?new f.SsdMobilenetv1Options({minConfidence:.55,maxResults:1}):new f.TinyFaceDetectorOptions({inputSize:320,scoreThreshold:.5});
  // GPS: theo dõi liên tục trong lúc quét, giữ điểm có sai số nhỏ nhất (điện thoại thường trả vị trí thô trước rồi mới chính xác dần)
  function watchGps(){
@@ -44,7 +52,7 @@ window.VegasCapture=window.VegasCapture||(()=>{
     if(!ui&&Date.now()-t0>600){ui=document.createElement('div');ui.setAttribute('role','status');ui.style.cssText='position:fixed;inset:0;z-index:2147483600;display:grid;place-items:center;background:rgba(10,4,6,.78);color:#fff;font:15px system-ui,-apple-system,"Segoe UI",sans-serif;text-align:center;padding:16px';document.body.append(ui);}
     if(ui){const b=fixes.length?Math.round(Math.min(...fixes.map(x=>x.accuracy))):null;ui.innerHTML='<div style="background:#1a1014;border-radius:18px;padding:18px 20px;max-width:340px;line-height:1.45"><b>Đang bắt định vị chính xác…</b><br>'+(b===null?'Đang chờ GPS':'Sai số hiện tại ±'+b+' m')+'<br><small style="color:#c9a9b3">Giữ yên điện thoại, bật Vị trí chính xác, đứng chỗ thoáng.</small></div>';}
     await new Promise(r=>setTimeout(r,250));}
-   ui?.remove();if(id!==null)navigator.geolocation.clearWatch(id);
+   if(ui)ui.remove();if(id!==null)navigator.geolocation.clearWatch(id);
    if(!fixes.length)return {gpsError:err||'Không lấy được vị trí (bật GPS / định vị chính xác rồi thử lại).'};
    // Lấy trung bình có trọng số (1/sai số²) các điểm tốt nhất để giảm nhiễu GPS → vị trí sát thực tế hơn 1 điểm đơn lẻ
    const best=Math.min(...fixes.map(x=>x.accuracy)),good=fixes.filter(x=>x.accuracy<=best+3).slice(-15);
@@ -61,17 +69,29 @@ window.VegasCapture=window.VegasCapture||(()=>{
   return {ear:(ear(l)+ear(r))/2,yaw:(nose.x-mid.x)/w,roll:Math.atan2(eyeR.y-eyeL.y,eyeR.x-eyeL.x)*180/Math.PI};}
  // Camera: mở 1 lần rồi giữ lại (tắt sau 3 phút không dùng) để không phải xin quyền lại mỗi lần quét trong cùng lần mở web
  let camStream=null,camIdle=null;
- const camAlive=()=>camStream&&camStream.getVideoTracks().some(t=>t.readyState==='live');
+ const camAlive=()=>!!camStream&&camStream.getVideoTracks().some(t=>t.readyState==='live'&&!t.muted);
+ function dropCam(){clearTimeout(camIdle);if(camStream)try{camStream.getTracks().forEach(t=>t.stop());}catch(e){}camStream=null;}
  async function getCam(){
   clearTimeout(camIdle);
   if(camAlive()){camStream.getVideoTracks().forEach(t=>t.enabled=true);return camStream;}
+  dropCam();
   camStream=await openCamWithTimeout({video:{facingMode:'user',width:{ideal:480},height:{ideal:640}},audio:false},CAM_OPEN_MS);return camStream;
  }
- function releaseCam(){if(!camStream)return;camStream.getVideoTracks().forEach(t=>t.enabled=false);clearTimeout(camIdle);camIdle=setTimeout(()=>{camStream?.getTracks().forEach(t=>t.stop());camStream=null;},180000);}
- addEventListener('pagehide',()=>{camStream?.getTracks().forEach(t=>t.stop());camStream=null;});
+ function releaseCam(){if(!camStream)return;camStream.getVideoTracks().forEach(t=>t.enabled=false);clearTimeout(camIdle);camIdle=setTimeout(dropCam,180000);}
+ addEventListener('pagehide',dropCam);
+ // 12/12/2026: trình duyệt không có camera trên web (Chrome iPhone < iOS 14.3, trình duyệt trong Zalo/Facebook, iOS quá cũ) → báo rõ cách khắc phục thay vì đứng im
+ function camSupport(){
+  if(navigator.mediaDevices&&navigator.mediaDevices.getUserMedia)return '';
+  if(/Zalo|FBAN|FBAV|Instagram|Line\/|MicroMessenger/i.test(UA))return 'Trình duyệt trong ứng dụng (Zalo / Facebook…) không cho dùng camera. Bấm nút ⋯ › "Mở bằng trình duyệt" (Safari / Chrome) rồi chấm công lại.';
+  if(IOS){const m=/OS (\d+)_(\d+)/.exec(UA),v=m?Number(m[1])+Number(m[2])/100:0,old=v&&v<14.03;
+   if(/CriOS|FxiOS|EdgiOS/.test(UA))return 'Trình duyệt này trên iPhone'+(old?' (iOS '+m[1]+'.'+m[2]+')':'')+' không mở được camera. Hãy mở trang bằng Safari'+(old?', hoặc cập nhật iOS lên 14.3 trở lên':'')+'.';
+   return 'iPhone này chưa cho web dùng camera. Hãy mở bằng Safari và cập nhật iOS (Cài đặt › Cài đặt chung › Cập nhật phần mềm).';}
+  if(!window.isSecureContext)return 'Trang chưa mở bằng https nên không dùng được camera.';
+  return 'Trình duyệt này không hỗ trợ camera. Hãy cập nhật Chrome lên bản mới nhất.';
+ }
  // Gợi ý để trình duyệt NHỚ quyền camera (không hỏi lại các lần sau)
  async function camTip(){
-  const ua=navigator.userAgent||'';
+  const ua=UA;
   if(/Zalo|FBAN|FBAV|Instagram|Line\/|MicroMessenger/i.test(ua))return 'Bạn đang mở trong ứng dụng (Zalo / Facebook…) nên điện thoại sẽ hỏi quyền camera mỗi lần. Hãy mở web bằng Chrome hoặc Safari.';
   try{const p=await navigator.permissions.query({name:'camera'});if(p.state==='granted')return '';}catch(e){}
   return /iPhone|iPad|iPod/i.test(ua)?'Lần đầu: bấm "Cho phép". Để không hỏi lại: Cài đặt › Safari › Camera › Cho phép.':'Lần đầu: chọn "Cho phép khi truy cập trang web" / "Allow on every visit" để lần sau không phải hỏi lại.';
@@ -105,10 +125,12 @@ window.VegasCapture=window.VegasCapture||(()=>{
   // 06/12/2026: khung quét NGANG, rộng — đủ chứa QR địa điểm + ô CDP đặt cạnh nhau
   o.querySelector('style').textContent+='.vc-box{width:min(640px,100%)}.vc-cam{aspect-ratio:16/10}.vc-qrbox{position:absolute;inset:10% 4%;border-radius:18px;box-shadow:0 0 0 9999px rgba(0,0,0,.45);border:3px solid rgba(255,255,255,.75)}.vc-qrbox.ok{border-color:#3ddc84}';
   tip.textContent='Đưa cả mã QR và ô CDP bên cạnh vào trong khung.';tip.hidden=false;
-  let stream=null,stop=false;const done=()=>{stop=true;stream?.getTracks().forEach(t=>t.stop());o.remove();};
+  let stream=null,stop=false;const done=()=>{stop=true;if(stream)stream.getTracks().forEach(t=>t.stop());o.remove();};
   return new Promise(async(ok,bad)=>{
    o.querySelector('.vc-x').onclick=()=>{done();bad(new Error('Đã hủy quét mã QR.'));};
    try{
+    const ns=camSupport();if(ns)throw new Error(ns);
+    dropCam();
     st.textContent='Đang mở camera sau…';
     const jsq=('BarcodeDetector' in window)?null:loadJsQR().catch(()=>{}); // tải bộ đọc QR song song với mở camera
     stream=await openCamWithTimeout({video:{facingMode:{ideal:'environment'},width:{ideal:1280},height:{ideal:720}},audio:false},CAM_OPEN_MS);
@@ -120,7 +142,7 @@ window.VegasCapture=window.VegasCapture||(()=>{
     const c=document.createElement('canvas'),ctx=c.getContext('2d',{willReadFrequently:true});
     while(!stop){
      // Chưa tìm thấy mã sau 30 giây → dừng hẳn, hiện lý do + Thử lại/Hủy (tránh treo vô hạn khi camera/ánh sáng không đọc được mã) (11/12/2026)
-     if(Date.now()-tQ0>QR_MS){stop=true;stream?.getTracks().forEach(t=>t.stop());
+     if(Date.now()-tQ0>QR_MS){stop=true;if(stream)stream.getTracks().forEach(t=>t.stop());
       st.textContent='Chưa đọc được mã QR sau 30 giây. Kiểm tra ánh sáng / khoảng cách rồi bấm "Thử lại".';
       const btns=o.querySelector('.vc-btns'),retry=document.createElement('button');retry.type='button';retry.className='vc-retry';retry.textContent='Thử lại';btns.append(retry);
       retry.onclick=()=>{o.remove();scanQR(title).then(ok,bad);};
@@ -151,6 +173,7 @@ window.VegasCapture=window.VegasCapture||(()=>{
   return new Promise(async(ok,bad)=>{
    o.querySelector('.vc-x').onclick=()=>{cleanup();bad(new Error('Đã hủy quét khuôn mặt.'));};
    try{
+    const ns=camSupport();if(ns)throw new Error(ns);
     const loading=loadFace();
     if(!camAlive()){const tx=await camTip();if(tx){tip.textContent=tx;tip.hidden=false;}}
     const ask=setTimeout(()=>{if(!stream&&!stop)st.textContent='Trình duyệt đang hỏi quyền camera — bấm "Cho phép" (Allow).';},1500);
@@ -161,18 +184,33 @@ window.VegasCapture=window.VegasCapture||(()=>{
     f=await loading;clearTimeout(slow);if(stop)return;
     tip.hidden=true;
     // Đếm giờ bắt đầu ngay khi camera sẵn sàng (không chờ thấy mặt) — tránh treo vô hạn nếu camera/ánh sáng không bắt được mặt (11/12/2026)
-    const opt=detOpts(f),good=[],t0=Date.now();let faceSeen=0,lastMsg='',photo='',photoScore=0,shots=0;
+    let opt=detOpts(f),t0=Date.now();const good=[];let faceSeen=0,darkAt=0,darkSeen=false,camRetry=false,switched=false,glErr=false,lastMsg='',photo='',photoScore=0,shots=0;
     // Ảnh bằng chứng: chụp khung nhìn thẳng rõ nhất, cạnh dài ~640px, nén JPEG nhắm 50–120 KB để giám sát xem lại (11/12/2026)
     const snap=sc=>{if(shots>=6||sc<photoScore+.02)return;try{
       const c=document.createElement('canvas'),k=640/(video.videoWidth||480);c.width=640;c.height=Math.round((video.videoHeight||640)*k);c.getContext('2d').drawImage(video,0,0,c.width,c.height);
       let q=.72,u=c.toDataURL('image/jpeg',q);while(u.length>160000&&q>0.35){q-=.12;u=c.toDataURL('image/jpeg',q);}
       photo=u;photoScore=sc;shots++;}catch(e){}};
     const say=m=>{if(m!==lastMsg){st.textContent=m;lastMsg=m;}};
+    // 12/12/2026: chụp khung hình ra canvas (bộ nhớ thường) rồi mới nhận diện — tránh lỗi WebGL đọc thẳng video ra khung ĐEN trên một số Android/iPhone; đo luôn độ sáng
+    const cv=document.createElement('canvas'),cg=cv.getContext('2d',{willReadFrequently:true}),lu=document.createElement('canvas');lu.width=lu.height=16;const lg=lu.getContext('2d',{willReadFrequently:true});
+    const grab=()=>{const w0=video.videoWidth||480,h0=video.videoHeight||640,k=Math.min(1,640/Math.max(w0,h0)),w=Math.round(w0*k),h=Math.round(h0*k);
+     if(cv.width!==w||cv.height!==h){cv.width=w;cv.height=h;}cg.drawImage(video,0,0,w,h);lg.drawImage(cv,0,0,16,16);
+     const d=lg.getImageData(0,0,16,16).data;let s=0;for(let i=0;i<d.length;i+=4)s+=d[i]+d[i+1]+d[i+2];return s/(d.length/4*3);};
     say('Đặt mặt vào khung oval, nhìn thẳng camera…');
     while(!stop){
      if(video.readyState<2){await new Promise(r=>setTimeout(r,50));continue;}
-     const r=await f.detectSingleFace(video,opt).withFaceLandmarks();if(stop)break;
-     const vw=video.videoWidth||640,vh=video.videoHeight||480;
+     let br=128;try{br=grab();}catch(e){}
+     // Khung hình đen liên tục 2 giây → camera bị hệ điều hành ngắt: mở lại camera 1 lần
+     if(br<6){darkSeen=true;if(!darkAt)darkAt=Date.now();
+      if(Date.now()-darkAt>2000&&!camRetry){camRetry=true;say('Camera chưa ra hình — đang mở lại camera…');dropCam();stream=await getCam();if(stop){releaseCam();break;}video.srcObject=stream;await video.play().catch(()=>{});darkAt=0;t0=Math.max(t0,Date.now()-SCAN_MS/2);continue;}}
+     else darkAt=0;
+     let r=null;
+     if(br>=6){try{r=await f.detectSingleFace(cv,opt).withFaceLandmarks();}catch(e){r=null;if(backend==='webgl')glErr=true;}}
+     if(stop)break;
+     // WebGL không thấy mặt sau 4 giây dù khung hình đủ sáng (hoặc báo lỗi) → chuyển sang WASM, cộng thêm thời gian quét
+     if(!r&&!faceSeen&&!switched&&backend==='webgl'&&(glErr||br>=25&&Date.now()-t0>4000)){switched=true;say('Đang chuyển sang chế độ tương thích cho máy này…');
+      try{await toWasm(f);opt=detOpts(f);}catch(e){}if(stop)break;t0=Date.now()-4000;continue;}
+     const vw=cv.width||640,vh=cv.height||480;
      let ok1=false,why='';
      if(r){const b=r.detection.box,p=pose(r.landmarks),cx=(b.x+b.width/2)/vw,cy=(b.y+b.height/2)/vh;
       faceSeen=Date.now();
@@ -182,20 +220,20 @@ window.VegasCapture=window.VegasCapture||(()=>{
       else if(Math.abs(p.roll)>14)why='Giữ đầu thẳng, đừng nghiêng.';
       else if(r.detection.score<(detector==='ssd'?.75:.6))why='Hình chưa rõ — tìm chỗ đủ sáng, bỏ khẩu trang / kính râm.';
       else if(Math.abs(p.yaw)<.12&&p.ear>.2){// cắt mặt + tính mô tả ĐÚNG như withFaceDescriptor() của thư viện (căn dlib) để khớp mẫu đã đăng ký trước đây — chỉ nhìn thẳng, không bắt quay đầu (11/12/2026)
-       const fc=(await f.extractFaces(video,[r.landmarks.align(null,{useDlibAlignment:true})]))[0],desc=await f.nets.faceRecognitionNet.computeFaceDescriptor(fc);if(stop)break;
+       const fc=(await f.extractFaces(cv,[r.landmarks.align(null,{useDlibAlignment:true})]))[0],desc=await f.nets.faceRecognitionNet.computeFaceDescriptor(fc);if(stop)break;
        ok1=true;good.push({d:Array.from(desc),s:r.detection.score});snap(r.detection.score);}
-     }else why=Date.now()-faceSeen<1200&&faceSeen?'Giữ mặt trong khung…':'Chưa thấy khuôn mặt — đưa mặt vào khung, quay về phía đèn.';
+     }else why=br<6?'Camera không ra hình — tắt các ứng dụng đang dùng camera (Zalo, gọi video…) rồi bấm Thử lại.':Date.now()-faceSeen<1200&&faceSeen?'Giữ mặt trong khung…':'Chưa thấy khuôn mặt — đưa mặt vào khung, quay về phía đèn.';
      oval.classList.toggle('ok',ok1);oval.classList.toggle('warn',!!r&&!ok1);
      chip('face').classList.toggle('on',good.length>=MIN_GOOD);chip('face').textContent='Khuôn mặt '+Math.min(good.length,MIN_GOOD)+'/'+MIN_GOOD;
      const left=Math.max(0,SCAN_MS-(Date.now()-t0));fg.setAttribute('stroke-dashoffset',(157.1*left/SCAN_MS).toFixed(1));num.textContent=Math.ceil(left/1000);
      say(why||(good.length<MIN_GOOD?'Nhìn thẳng camera, giữ yên…':'Đang đối chiếu…'));
      if(good.length>=MIN_GOOD){cleanup();return ok({...pack(good),photo});}
      if(left<=0){
-      const reason=!faceSeen?'Không nhận ra khuôn mặt (kiểm tra ánh sáng / camera).':'Chưa đủ khung hình rõ ('+good.length+'/'+MIN_GOOD+').';
+      const reason=(darkSeen&&!faceSeen?'Camera không ra hình (màn hình đen). Tắt các ứng dụng đang dùng camera.':!faceSeen?'Không nhận ra khuôn mặt (kiểm tra ánh sáng / camera).':'Chưa đủ khung hình rõ ('+good.length+'/'+MIN_GOOD+').')+' [mã: '+backend+'/'+detector+']';
       stop=true;clearInterval(gpsTimer);
       st.textContent=reason+' Bấm "Thử lại" để quét tiếp, hoặc "Hủy".';
       const btns=o.querySelector('.vc-btns'),retry=document.createElement('button');retry.type='button';retry.className='vc-retry';retry.textContent='Thử lại';btns.append(retry);
-      retry.onclick=()=>{o.remove();scanFace(title,g).then(ok,bad);};
+      retry.onclick=()=>{o.remove();dropCam();scanFace(title,g).then(ok,bad);};
       o.querySelector('.vc-x').onclick=()=>{releaseCam();o.remove();bad(new Error('Đã hủy quét khuôn mặt.'));};
       return;
      }
@@ -210,7 +248,7 @@ window.VegasCapture=window.VegasCapture||(()=>{
   const sorted=good.map(x=>({...x,e:dd(x.d)})).sort((a,b)=>a.e-b.e);
   const keep=sorted.slice(0,Math.max(MIN_GOOD,Math.ceil(sorted.length*.8))).sort((a,b)=>b.s-a.s).slice(0,MAX_SAMPLES);
   const r=v=>v.map(x=>Math.round(x*1e5)/1e5);
-  return {descriptor:r(mean(keep.map(x=>x.d))),samples:keep.map(x=>r(x.d)),live:true,quality:{frames:good.length,detector}};
+  return {descriptor:r(mean(keep.map(x=>x.d))),samples:keep.map(x=>r(x.d)),live:true,quality:{frames:good.length,detector,backend}};
  }
  // Bắt buộc có quyền vị trí trước khi quét (29/11/2026): chưa hỏi → hiện nút "Cho phép vị trí" để điện thoại hỏi quyền;
  // đã chặn / tắt GPS → dừng, hướng dẫn bật lại (không chấm khi chưa có vị trí — tránh chấm sai cơ sở)
