@@ -185,10 +185,10 @@ window.VegasCapture=window.VegasCapture||(()=>{
     if(stop){releaseCam();return;}
     stream=s;video.srcObject=stream;await video.play().catch(()=>{});
     let f=null;const slow=setTimeout(()=>{if(!f&&!stop)st.textContent='Đang chuẩn bị (tải bộ nhận diện lần đầu)…';},400);
-    f=await loading;await warm(f);clearTimeout(slow);if(stop)return;
+    f=await loading;clearTimeout(slow);if(stop)return;if(!warmed){st.textContent='Đang khởi động bộ nhận diện (vài giây, chỉ lần đầu)…';await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));}await warm(f);if(stop)return;
     tip.hidden=true;
     // Đếm giờ bắt đầu ngay khi camera sẵn sàng (không chờ thấy mặt) — tránh treo vô hạn nếu camera/ánh sáng không bắt được mặt (11/12/2026)
-    let opt=detOpts(f),t0=Date.now();const good=[];const sideA=[],sideB=[];let sideSign=0,faceSeen=0,darkAt=0,darkSeen=false,camRetry=false,switched=false,glErr=false,lastMsg='',photo='',photoScore=0,shots=0;
+    let opt=detOpts(f),t0=Date.now();const good=[];const sideA=[],sideB=[];let blurAt=0,sideSign=0,faceSeen=0,darkAt=0,darkSeen=false,camRetry=false,switched=false,glErr=false,lastMsg='',photo='',photoScore=0,shots=0;
     // Ảnh bằng chứng: chụp khung nhìn thẳng rõ nhất, cạnh dài ~640px, nén JPEG nhắm 50–120 KB để giám sát xem lại (11/12/2026)
     const snap=sc=>{if(shots>=6||sc<photoScore+.02)return;try{
       const c=document.createElement('canvas'),k=640/(video.videoWidth||480);c.width=640;c.height=Math.round((video.videoHeight||640)*k);c.getContext('2d').drawImage(video,0,0,c.width,c.height);
@@ -232,7 +232,7 @@ window.VegasCapture=window.VegasCapture||(()=>{
       else if(r.detection.score<(enroll?(detector==='ssd'?.9:.75):(detector==='ssd'?.75:.6)))why='Hình chưa rõ — tìm chỗ đủ sáng, bỏ khẩu trang / kính râm.';
       else if(enroll&&(q=faceQuality(b),q.lum<70))why='Mặt hơi tối — đứng quay mặt về phía đèn.';
       else if(enroll&&q.lum>215)why='Mặt bị chói sáng — tránh đèn chiếu thẳng vào mặt.';
-      else if(enroll&&q.sharp<2.5)why='Hình bị nhoè — giữ yên điện thoại.';
+      else if(enroll&&q.sharp<1.2&&(blurAt=blurAt||Date.now(),Date.now()-blurAt<3000))why='Hình bị nhoè — giữ yên điện thoại.';
       else if(p.ear<=.2)why='Mở mắt, nhìn vào camera.';
       else if(enroll&&good.length>=FRONT_N){// đủ mẫu nhìn thẳng → lấy mẫu 2 bên
        const ay=Math.abs(p.yaw),sg=p.yaw>0?1:-1;
