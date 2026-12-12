@@ -8,8 +8,16 @@
 window.VegasCapture=window.VegasCapture||(()=>{
  const LIB='https://cdn.jsdelivr.net/npm/@vladmandic/face-api@1.7.14/dist/face-api.js',MODELS='https://cdn.jsdelivr.net/npm/@vladmandic/face-api@1.7.14/model';
  const WASM='https://cdn.jsdelivr.net/npm/@tensorflow/tfjs-backend-wasm@4.21.0/dist/';
- const SCAN_MS=20000,QR_MS=30000,MIN_GOOD=4,MAX_SAMPLES=12;
+ const SCAN_MS=20000,QR_MS=30000,CAM_OPEN_MS=15000,MIN_GOOD=4,MAX_SAMPLES=12;
  let ready=null,detector='ssd';
+ // Một số máy yếu/Android rẻ tiền: getUserMedia có thể treo vô hạn, không bao giờ resolve/reject (12/12/2026).
+ // Đặt giới hạn thời gian mở camera; nếu quá giờ coi như lỗi, và nếu promise gốc lỡ về sau thì tự dừng camera đó luôn (tránh giữ phần cứng, gây mở lại cũng bị kẹt).
+ function openCamWithTimeout(constraints,ms){
+  let settled=false;
+  const p=navigator.mediaDevices.getUserMedia(constraints);
+  p.then(s=>{if(settled)try{s.getTracks().forEach(t=>t.stop());}catch(e){}},()=>{});
+  return Promise.race([p,new Promise((ok,bad)=>setTimeout(()=>bad(new Error('CAM_TIMEOUT')),ms))]).then(s=>{settled=true;return s;},e=>{settled=true;throw e;});
+ }
  const loadScript=src=>new Promise((ok,bad)=>{if(window.faceapi)return ok();const s=document.createElement('script');s.src=src;s.onload=ok;s.onerror=()=>bad(new Error('Không tải được bộ nhận diện khuôn mặt. Kiểm tra mạng.'));document.head.append(s);});
  // Máy không có WebGL thì dùng WASM rồi CPU
  const pickBackend=async tf=>{try{tf.setWasmPaths&&tf.setWasmPaths(WASM);}catch(e){}for(const b of ['webgl','wasm','cpu']){try{if(await tf.setBackend(b)){await tf.ready();if(tf.getBackend()===b)return b;}}catch(e){}}throw new Error('Thiết bị không chạy được bộ nhận diện khuôn mặt.');};
@@ -57,7 +65,7 @@ window.VegasCapture=window.VegasCapture||(()=>{
  async function getCam(){
   clearTimeout(camIdle);
   if(camAlive()){camStream.getVideoTracks().forEach(t=>t.enabled=true);return camStream;}
-  camStream=await navigator.mediaDevices.getUserMedia({video:{facingMode:'user',width:{ideal:480},height:{ideal:640}},audio:false});return camStream;
+  camStream=await openCamWithTimeout({video:{facingMode:'user',width:{ideal:480},height:{ideal:640}},audio:false},CAM_OPEN_MS);return camStream;
  }
  function releaseCam(){if(!camStream)return;camStream.getVideoTracks().forEach(t=>t.enabled=false);clearTimeout(camIdle);camIdle=setTimeout(()=>{camStream?.getTracks().forEach(t=>t.stop());camStream=null;},180000);}
  addEventListener('pagehide',()=>{camStream?.getTracks().forEach(t=>t.stop());camStream=null;});
@@ -103,7 +111,7 @@ window.VegasCapture=window.VegasCapture||(()=>{
    try{
     st.textContent='Đang mở camera sau…';
     const jsq=('BarcodeDetector' in window)?null:loadJsQR().catch(()=>{}); // tải bộ đọc QR song song với mở camera
-    stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'},width:{ideal:1280},height:{ideal:720}},audio:false});
+    stream=await openCamWithTimeout({video:{facingMode:{ideal:'environment'},width:{ideal:1280},height:{ideal:720}},audio:false},CAM_OPEN_MS);
     if(stop){stream.getTracks().forEach(t=>t.stop());return;}
     video.srcObject=stream;await video.play().catch(()=>{});
     let det=null;try{if('BarcodeDetector' in window&&(await BarcodeDetector.getSupportedFormats()).includes('qr_code'))det=new BarcodeDetector({formats:['qr_code']});}catch(e){}
@@ -132,7 +140,7 @@ window.VegasCapture=window.VegasCapture||(()=>{
        st.textContent='Đây không phải mã chấm công của Vegas — hãy quét mã dán tại quầy.';}}
      await new Promise(r=>setTimeout(r,120));
     }
-   }catch(e){done();bad(new Error(e&&e.name==='NotAllowedError'?'Bạn chưa cho phép dùng camera. Mở cài đặt trang web (biểu tượng ổ khóa cạnh địa chỉ) › Camera › Cho phép.':e.message||'Không mở được camera.'));}
+   }catch(e){done();bad(new Error(e&&e.name==='NotAllowedError'?'Bạn chưa cho phép dùng camera. Mở cài đặt trang web (biểu tượng ổ khóa cạnh địa chỉ) › Camera › Cho phép.':e&&e.message==='CAM_TIMEOUT'?'Máy không mở được camera sau (có thể đang bị ứng dụng khác giữ). Tắt hẳn các ứng dụng camera/gọi video đang chạy nền rồi bấm "Thử lại".':e.message||'Không mở được camera.'));}
   });
  }
  async function scanFace(title,g){
@@ -193,7 +201,7 @@ window.VegasCapture=window.VegasCapture||(()=>{
      }
      await new Promise(r=>setTimeout(r,60));
     }
-   }catch(e){cleanup();bad(new Error(e&&e.name==='NotAllowedError'?'Bạn chưa cho phép dùng camera. Mở cài đặt trang web (biểu tượng ổ khóa cạnh địa chỉ) › Camera › Cho phép.':e.message||'Không mở được camera.'));}
+   }catch(e){cleanup();bad(new Error(e&&e.name==='NotAllowedError'?'Bạn chưa cho phép dùng camera. Mở cài đặt trang web (biểu tượng ổ khóa cạnh địa chỉ) › Camera › Cho phép.':e&&e.message==='CAM_TIMEOUT'?'Máy không mở được camera trước (có thể đang bị ứng dụng khác giữ). Tắt hẳn các ứng dụng camera/gọi video đang chạy nền rồi bấm "Thử lại".':e.message||'Không mở được camera.'));}
   });
  } // Bỏ mẫu lệch nhiều so với trung bình, giữ tối đa 12 mẫu rõ nhất
  function pack(good){
