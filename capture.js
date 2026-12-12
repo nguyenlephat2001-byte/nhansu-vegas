@@ -31,8 +31,9 @@ window.VegasCapture=window.VegasCapture||(()=>{
   const nets=[f.nets.faceLandmark68Net.loadFromUri(MODELS),f.nets.faceRecognitionNet.loadFromUri(MODELS)];
   if(backend==='cpu'||LOWMEM||(backend==='wasm'&&IOS)){detector='tiny';nets.push(f.nets.tinyFaceDetector.loadFromUri(MODELS));}
   else{detector='ssd';nets.push(f.nets.ssdMobilenetv1.loadFromUri(MODELS).catch(()=>new Promise(r=>setTimeout(r,800)).then(()=>f.nets.ssdMobilenetv1.loadFromUri(MODELS))).catch(async()=>{detector='tiny';await f.nets.tinyFaceDetector.loadFromUri(MODELS);}));}
-  await Promise.all(nets);
-  try{const c=document.createElement('canvas');c.width=c.height=160;await f.detectSingleFace(c,detOpts(f)).withFaceLandmarks();await f.computeFaceDescriptor(c);}catch(e){}};
+  await Promise.all(nets);warmed=null;};
+ // 12/12/2026: chạy thử 1 lần (biên dịch shader) rất nặng → KHÔNG làm lúc tải sẵn (gây giật khi bấm nút), chỉ làm lúc camera quét mặt đang mở
+ let warmed=null;const warm=f=>warmed||(warmed=(async()=>{try{const c=document.createElement('canvas');c.width=c.height=160;await f.detectSingleFace(c,detOpts(f)).withFaceLandmarks();await f.computeFaceDescriptor(c);}catch(e){}})());
  const loadFace=()=>ready||(ready=(async()=>{await loadScript(LIB);const f=window.faceapi;backend=await pickBackend(f.tf);await loadNets(f);return f;})().catch(e=>{ready=null;throw e;}));
  // Đang quét mà WebGL không thấy mặt dù khung hình sáng rõ → chuyển hẳn sang WASM (ổn định trên mọi máy) và nạp lại mô hình
  const toWasm=async f=>{backend=await pickBackend(f.tf,['webgl']);await loadNets(f);};
@@ -181,7 +182,7 @@ window.VegasCapture=window.VegasCapture||(()=>{
     if(stop){releaseCam();return;}
     stream=s;video.srcObject=stream;await video.play().catch(()=>{});
     let f=null;const slow=setTimeout(()=>{if(!f&&!stop)st.textContent='Đang chuẩn bị (tải bộ nhận diện lần đầu)…';},400);
-    f=await loading;clearTimeout(slow);if(stop)return;
+    f=await loading;await warm(f);clearTimeout(slow);if(stop)return;
     tip.hidden=true;
     // Đếm giờ bắt đầu ngay khi camera sẵn sàng (không chờ thấy mặt) — tránh treo vô hạn nếu camera/ánh sáng không bắt được mặt (11/12/2026)
     let opt=detOpts(f),t0=Date.now();const good=[];let faceSeen=0,darkAt=0,darkSeen=false,camRetry=false,switched=false,glErr=false,lastMsg='',photo='',photoScore=0,shots=0;
@@ -209,7 +210,7 @@ window.VegasCapture=window.VegasCapture||(()=>{
      if(stop)break;
      // WebGL không thấy mặt sau 4 giây dù khung hình đủ sáng (hoặc báo lỗi) → chuyển sang WASM, cộng thêm thời gian quét
      if(!r&&!faceSeen&&!switched&&backend==='webgl'&&(glErr||br>=25&&Date.now()-t0>4000)){switched=true;say('Đang chuyển sang chế độ tương thích cho máy này…');
-      try{await toWasm(f);opt=detOpts(f);}catch(e){}if(stop)break;t0=Date.now()-4000;continue;}
+      try{await toWasm(f);opt=detOpts(f);await warm(f);}catch(e){}if(stop)break;t0=Date.now()-4000;continue;}
      const vw=cv.width||640,vh=cv.height||480;
      let ok1=false,why='';
      if(r){const b=r.detection.box,p=pose(r.landmarks),cx=(b.x+b.width/2)/vw,cy=(b.y+b.height/2)/vh;
@@ -268,7 +269,7 @@ window.VegasCapture=window.VegasCapture||(()=>{
   finally{o.remove();}
  }
  async function run(opts={}){
-  if(opts.preload){const p=[loadFace()];if(opts.qr&&!('BarcodeDetector' in window))p.push(loadJsQR());await Promise.all(p);return {};}
+  if(opts.preload){await new Promise(r=>setTimeout(()=>window.requestIdleCallback?requestIdleCallback(r,{timeout:4000}):r(),2500));const p=[loadFace()];if(opts.qr&&!('BarcodeDetector' in window))p.push(loadJsQR());await Promise.all(p);return {};}
   // Chế độ QR (30/11/2026): mã QR dán tại quầy + IP wifi + khuôn mặt (không GPS, không giới hạn 5 giây)
   // Quy trình 4 bước (06/12/2026): bước 2 chỉ quét QR + ô CDP bằng camera sau (camera tắt hẳn khi xong); bước 3 gọi {face:true} riêng
   if(opts.qrOnly){const qr=await scanQR(opts.title||'Bước 2 · Quét QR + CDP tại quầy');loadFace().catch(()=>{}); /* tải mô hình khuôn mặt SAU khi quét xong — không giành CPU/mạng lúc mở camera */return {qr,cdp:lastCdp};} /* không lấy IP nữa: Wi-Fi = nhân sự xác nhận ở bước 1 */
