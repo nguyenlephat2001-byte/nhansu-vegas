@@ -8,7 +8,7 @@
 window.VegasCapture=window.VegasCapture||(()=>{
  const LIB='https://cdn.jsdelivr.net/npm/@vladmandic/face-api@1.7.14/dist/face-api.js',MODELS='https://cdn.jsdelivr.net/npm/@vladmandic/face-api@1.7.14/model';
  const WASM='https://cdn.jsdelivr.net/npm/@tensorflow/tfjs-backend-wasm@4.21.0/dist/';
- const SCAN_MS=20000,QR_MS=30000,CAM_OPEN_MS=15000,MIN_GOOD=4,MAX_SAMPLES=12;
+ const SCAN_MS=20000,QR_MS=30000,CAM_OPEN_MS=15000,FACE_LOAD_MS=30000,WARM_MS=7000,MIN_GOOD=4,MAX_SAMPLES=12;
  let ready=null,detector='ssd',backend='';
  const UA=navigator.userAgent||'',IOS=/iPhone|iPad|iPod/i.test(UA)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);
  const LOWMEM=!!(navigator.deviceMemory&&navigator.deviceMemory<=2);
@@ -178,14 +178,21 @@ window.VegasCapture=window.VegasCapture||(()=>{
    o.querySelector('.vc-x').onclick=()=>{cleanup();bad(new Error('Đã hủy quét khuôn mặt.'));};
    try{
     const ns=camSupport();if(ns)throw new Error(ns);
-    const loading=loadFace();
+    const loading=loadFace();loading.catch(()=>{});
     if(!camAlive()){const tx=await camTip();if(tx){tip.textContent=tx;tip.hidden=false;}}
     const ask=setTimeout(()=>{if(!stream&&!stop)st.textContent='Trình duyệt đang hỏi quyền camera — bấm "Cho phép" (Allow).';},1500);
     const s=await getCam();clearTimeout(ask);
     if(stop){releaseCam();return;}
     stream=s;video.srcObject=stream;await video.play().catch(()=>{});
     let f=null;const slow=setTimeout(()=>{if(!f&&!stop)st.textContent='Đang chuẩn bị (tải bộ nhận diện lần đầu)…';},400);
-    f=await loading;clearTimeout(slow);if(stop)return;if(!warmed){st.textContent='Đang khởi động bộ nhận diện (vài giây, chỉ lần đầu)…';await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));}await warm(f);if(stop)return;
+    // 15/12/2026: tải mô hình (loadFace) có thể treo vô hạn nếu mạng/CDN chậm hoặc máy yếu — giới hạn 30 giây, quá thì dừng hẳn + Thử lại
+    f=await Promise.race([loading,new Promise((ok,bad)=>setTimeout(()=>bad(new Error('FACE_LOAD_TIMEOUT')),FACE_LOAD_MS))]);
+    clearTimeout(slow);if(stop)return;
+    if(!warmed){st.textContent='Đang khởi động bộ nhận diện (vài giây, chỉ lần đầu)…';await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));}
+    // "warm" chỉ là làm nóng trước (biên dịch shader) để khung đầu quét mượt hơn — không bắt buộc; một số máy/GPU biên dịch rất chậm hoặc kẹt,
+    // nên chỉ chờ tối đa 7 giây rồi quét luôn (nếu warm chưa xong thì chạy nền tiếp, không chặn người dùng)
+    await Promise.race([warm(f),new Promise(r=>setTimeout(r,WARM_MS))]);
+    if(stop)return;
     tip.hidden=true;
     // Đếm giờ bắt đầu ngay khi camera sẵn sàng (không chờ thấy mặt) — tránh treo vô hạn nếu camera/ánh sáng không bắt được mặt (11/12/2026)
     let opt=detOpts(f),t0=Date.now();const good=[];const sideA=[],sideB=[];let blurAt=0,sideSign=0,faceSeen=0,darkAt=0,darkSeen=false,camRetry=false,switched=false,glErr=false,lastMsg='',photo='',photoScore=0,shots=0;
@@ -258,7 +265,7 @@ window.VegasCapture=window.VegasCapture||(()=>{
      }
      await new Promise(r=>setTimeout(r,60));
     }
-   }catch(e){cleanup();bad(new Error(e&&e.name==='NotAllowedError'?'Bạn chưa cho phép dùng camera. Mở cài đặt trang web (biểu tượng ổ khóa cạnh địa chỉ) › Camera › Cho phép.':e&&e.message==='CAM_TIMEOUT'?'Máy không mở được camera trước (có thể đang bị ứng dụng khác giữ). Tắt hẳn các ứng dụng camera/gọi video đang chạy nền rồi bấm "Thử lại".':e.message||'Không mở được camera.'));}
+   }catch(e){cleanup();bad(new Error(e&&e.name==='NotAllowedError'?'Bạn chưa cho phép dùng camera. Mở cài đặt trang web (biểu tượng ổ khóa cạnh địa chỉ) › Camera › Cho phép.':e&&e.message==='CAM_TIMEOUT'?'Máy không mở được camera trước (có thể đang bị ứng dụng khác giữ). Tắt hẳn các ứng dụng camera/gọi video đang chạy nền rồi bấm "Thử lại".':e&&e.message==='FACE_LOAD_TIMEOUT'?'Mạng quá chậm nên chưa tải xong bộ nhận diện khuôn mặt sau 30 giây. Kiểm tra Wi-Fi/4G rồi bấm "Thử lại".':e.message||'Không mở được camera.'));}
   });
  } // Bỏ mẫu lệch nhiều so với trung bình, giữ tối đa 12 mẫu rõ nhất
  function pack(good){
