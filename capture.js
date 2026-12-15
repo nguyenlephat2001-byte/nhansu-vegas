@@ -20,11 +20,11 @@ window.VegasCapture=window.VegasCapture||(()=>{
   p.then(s=>{if(settled)try{s.getTracks().forEach(t=>t.stop());}catch(e){}},()=>{});
   return Promise.race([p,new Promise((ok,bad)=>setTimeout(()=>bad(new Error('CAM_TIMEOUT')),ms))]).then(s=>{settled=true;return s;},e=>{settled=true;throw e;});
  }
- const loadScript=src=>new Promise((ok,bad)=>{if(window.faceapi)return ok();const s=document.createElement('script');s.src=src;s.onload=ok;s.onerror=()=>bad(new Error('Không tải được bộ nhận diện khuôn mặt. Kiểm tra mạng.'));document.head.append(s);});
+ const loadScript=src=>new Promise((ok,bad)=>{if(window.faceapi)return ok();const s=document.createElement('script');s.src=src;s.onload=ok;s.onerror=()=>bad(new Error('Không tải được bộ nhận diện khuôn mặt. Kiểm tra mạng. [mã: LOAD_FACEAPI]'));document.head.append(s);});
  // Máy không có WebGL thì dùng WASM rồi CPU
  // 12/12/2026: WebGL chỉ có số thực 16-bit (iPhone đời cũ, Android giá rẻ) làm mô hình tính SAI mà không báo lỗi → 'Chưa thấy khuôn mặt' dù mặt rõ. Bỏ qua WebGL đó, dùng WASM.
  const glOk=tf=>{try{return !!tf.env().getBool('WEBGL_RENDER_FLOAT32_CAPABLE');}catch(e){return false;}};
- const pickBackend=async(tf,skip)=>{try{tf.setWasmPaths&&tf.setWasmPaths(WASM);}catch(e){}for(const b of ['webgl','wasm','cpu']){if(skip&&skip.indexOf(b)>=0)continue;try{if(await tf.setBackend(b)){await tf.ready();if(tf.getBackend()!==b)continue;if(b==='webgl'&&!glOk(tf))continue;return b;}}catch(e){}}throw new Error('Thiết bị không chạy được bộ nhận diện khuôn mặt.');};
+ const pickBackend=async(tf,skip)=>{try{tf.setWasmPaths&&tf.setWasmPaths(WASM);}catch(e){}for(const b of ['webgl','wasm','cpu']){if(skip&&skip.indexOf(b)>=0)continue;try{if(await tf.setBackend(b)){await tf.ready();if(tf.getBackend()!==b)continue;if(b==='webgl'&&!glOk(tf))continue;return b;}}catch(e){}}throw new Error('Thiết bị không chạy được bộ nhận diện khuôn mặt. [mã: NO_BACKEND]');};
  // Bộ dò SSD MobileNet v1 chính xác hơn TinyFaceDetector; máy yếu (CPU) thì dùng Tiny cho kịp 10 giây
  // Máy yếu (RAM ≤2 GB, chạy CPU, hoặc iPhone chạy WASM) dùng bộ dò Tiny nhẹ hơn ~5 MB; bộ tạo mô tả 128 chiều giữ nguyên nên vẫn khớp mẫu đã đăng ký
  const loadNets=async f=>{
@@ -83,12 +83,12 @@ window.VegasCapture=window.VegasCapture||(()=>{
  // 12/12/2026: trình duyệt không có camera trên web (Chrome iPhone < iOS 14.3, trình duyệt trong Zalo/Facebook, iOS quá cũ) → báo rõ cách khắc phục thay vì đứng im
  function camSupport(){
   if(navigator.mediaDevices&&navigator.mediaDevices.getUserMedia)return '';
-  if(/Zalo|FBAN|FBAV|Instagram|Line\/|MicroMessenger/i.test(UA))return 'Trình duyệt trong ứng dụng (Zalo / Facebook…) không cho dùng camera. Bấm nút ⋯ › "Mở bằng trình duyệt" (Safari / Chrome) rồi chấm công lại.';
+  if(/Zalo|FBAN|FBAV|Instagram|Line\/|MicroMessenger/i.test(UA))return 'Trình duyệt trong ứng dụng (Zalo / Facebook…) không cho dùng camera. Bấm nút ⋯ › "Mở bằng trình duyệt" (Safari / Chrome) rồi chấm công lại. [mã: INAPP_BROWSER]';
   if(IOS){const m=/OS (\d+)_(\d+)/.exec(UA),v=m?Number(m[1])+Number(m[2])/100:0,old=v&&v<14.03;
-   if(/CriOS|FxiOS|EdgiOS/.test(UA))return 'Trình duyệt này trên iPhone'+(old?' (iOS '+m[1]+'.'+m[2]+')':'')+' không mở được camera. Hãy mở trang bằng Safari'+(old?', hoặc cập nhật iOS lên 14.3 trở lên':'')+'.';
-   return 'iPhone này chưa cho web dùng camera. Hãy mở bằng Safari và cập nhật iOS (Cài đặt › Cài đặt chung › Cập nhật phần mềm).';}
-  if(!window.isSecureContext)return 'Trang chưa mở bằng https nên không dùng được camera.';
-  return 'Trình duyệt này không hỗ trợ camera. Hãy cập nhật Chrome lên bản mới nhất.';
+   if(/CriOS|FxiOS|EdgiOS/.test(UA))return 'Trình duyệt này trên iPhone'+(old?' (iOS '+m[1]+'.'+m[2]+')':'')+' không mở được camera. Hãy mở trang bằng Safari'+(old?', hoặc cập nhật iOS lên 14.3 trở lên':'')+'. [mã: IOS_BROWSER]';
+   return 'iPhone này chưa cho web dùng camera. Hãy mở bằng Safari và cập nhật iOS (Cài đặt › Cài đặt chung › Cập nhật phần mềm). [mã: IOS_OLD]';}
+  if(!window.isSecureContext)return 'Trang chưa mở bằng https nên không dùng được camera. [mã: NOT_HTTPS]';
+  return 'Trình duyệt này không hỗ trợ camera. Hãy cập nhật Chrome lên bản mới nhất. [mã: NO_CAMERA_API]';
  }
  // Gợi ý để trình duyệt NHỚ quyền camera (không hỏi lại các lần sau)
  async function camTip(){
@@ -117,7 +117,7 @@ window.VegasCapture=window.VegasCapture||(()=>{
  /* ===== Quét mã QR in tại quầy (camera sau) — 30/11/2026 =====
     Dùng BarcodeDetector có sẵn của trình duyệt (Android Chrome); máy không có (iPhone) thì dùng jsQR. Chỉ nhận mã "VEGASCC:…". */
  const JSQR='https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js';
- let jsqrReady=null;const loadJsQR=()=>jsqrReady||(jsqrReady=new Promise((ok,bad)=>{if(window.jsQR)return ok();const s=document.createElement('script');s.src=JSQR;s.onload=ok;s.onerror=()=>{jsqrReady=null;bad(new Error('Không tải được bộ đọc mã QR. Kiểm tra mạng.'));};document.head.append(s);}));
+ let jsqrReady=null;const loadJsQR=()=>jsqrReady||(jsqrReady=new Promise((ok,bad)=>{if(window.jsQR)return ok();const s=document.createElement('script');s.src=JSQR;s.onload=ok;s.onerror=()=>{jsqrReady=null;bad(new Error('Không tải được bộ đọc mã QR. Kiểm tra mạng. [mã: LOAD_JSQR]'));};document.head.append(s);}));
  let lastCdp='';
  function scanQR(title){
   const o=overlay(title||'Quét mã QR tại quầy'),st=o.querySelector('.vc-st'),tip=o.querySelector('.vc-tip'),video=o.querySelector('video');
@@ -144,7 +144,7 @@ window.VegasCapture=window.VegasCapture||(()=>{
     while(!stop){
      // Chưa tìm thấy mã sau 30 giây → dừng hẳn, hiện lý do + Thử lại/Hủy (tránh treo vô hạn khi camera/ánh sáng không đọc được mã) (11/12/2026)
      if(Date.now()-tQ0>QR_MS){stop=true;if(stream)stream.getTracks().forEach(t=>t.stop());
-      st.textContent='Chưa đọc được mã QR sau 30 giây. Kiểm tra ánh sáng / khoảng cách rồi bấm "Thử lại".';
+      st.textContent='Chưa đọc được mã QR sau 30 giây. Kiểm tra ánh sáng / khoảng cách rồi bấm "Thử lại". [mã: QR_TIMEOUT]';
       const btns=o.querySelector('.vc-btns'),retry=document.createElement('button');retry.type='button';retry.className='vc-retry';retry.textContent='Thử lại';btns.append(retry);
       retry.onclick=()=>{o.remove();scanQR(title).then(ok,bad);};
       o.querySelector('.vc-x').onclick=()=>{o.remove();bad(new Error('Đã hủy quét mã QR.'));};
@@ -163,7 +163,7 @@ window.VegasCapture=window.VegasCapture||(()=>{
        st.textContent='Đây không phải mã chấm công của Vegas — hãy quét mã dán tại quầy.';}}
      await new Promise(r=>setTimeout(r,120));
     }
-   }catch(e){done();bad(new Error(e&&e.name==='NotAllowedError'?'Bạn chưa cho phép dùng camera. Mở cài đặt trang web (biểu tượng ổ khóa cạnh địa chỉ) › Camera › Cho phép.':e&&e.message==='CAM_TIMEOUT'?'Máy không mở được camera sau (có thể đang bị ứng dụng khác giữ). Tắt hẳn các ứng dụng camera/gọi video đang chạy nền rồi bấm "Thử lại".':e.message||'Không mở được camera.'));}
+   }catch(e){done();const m=e&&e.message||'';bad(new Error(e&&e.name==='NotAllowedError'?'Bạn chưa cho phép dùng camera. Mở cài đặt trang web (biểu tượng ổ khóa cạnh địa chỉ) › Camera › Cho phép. [mã: CAM_DENIED]':m==='CAM_TIMEOUT'?'Máy không mở được camera sau (có thể đang bị ứng dụng khác giữ). Tắt hẳn các ứng dụng camera/gọi video đang chạy nền rồi bấm "Thử lại". [mã: CAM_TIMEOUT]':/\[mã:/.test(m)?m:(m||'Không mở được camera.')+' [mã: '+(e&&e.name||'CAM_OTHER')+']'));}
   });
  }
  /* 12/12/2026 — ĐĂNG KÝ khuôn mặt chặt hơn (enroll=true): mặt to ≥35% khung, độ rõ cao, đủ sáng, không nhoè;
@@ -265,7 +265,7 @@ window.VegasCapture=window.VegasCapture||(()=>{
      }
      await new Promise(r=>setTimeout(r,60));
     }
-   }catch(e){cleanup();bad(new Error(e&&e.name==='NotAllowedError'?'Bạn chưa cho phép dùng camera. Mở cài đặt trang web (biểu tượng ổ khóa cạnh địa chỉ) › Camera › Cho phép.':e&&e.message==='CAM_TIMEOUT'?'Máy không mở được camera trước (có thể đang bị ứng dụng khác giữ). Tắt hẳn các ứng dụng camera/gọi video đang chạy nền rồi bấm "Thử lại".':e&&e.message==='FACE_LOAD_TIMEOUT'?'Mạng quá chậm nên chưa tải xong bộ nhận diện khuôn mặt sau 30 giây. Kiểm tra Wi-Fi/4G rồi bấm "Thử lại".':e.message||'Không mở được camera.'));}
+   }catch(e){cleanup();const m=e&&e.message||'';bad(new Error(e&&e.name==='NotAllowedError'?'Bạn chưa cho phép dùng camera. Mở cài đặt trang web (biểu tượng ổ khóa cạnh địa chỉ) › Camera › Cho phép. [mã: CAM_DENIED]':m==='CAM_TIMEOUT'?'Máy không mở được camera trước (có thể đang bị ứng dụng khác giữ). Tắt hẳn các ứng dụng camera/gọi video đang chạy nền rồi bấm "Thử lại". [mã: CAM_TIMEOUT]':m==='FACE_LOAD_TIMEOUT'?'Mạng quá chậm nên chưa tải xong bộ nhận diện khuôn mặt sau 30 giây. Kiểm tra Wi-Fi/4G rồi bấm "Thử lại". [mã: FACE_LOAD_TIMEOUT]':/\[mã:/.test(m)?m:(m||'Không mở được camera.')+' [mã: '+(e&&e.name||'FACE_OTHER')+']'));}
   });
  } // Bỏ mẫu lệch nhiều so với trung bình, giữ tối đa 12 mẫu rõ nhất
  function pack(good){
@@ -280,10 +280,10 @@ window.VegasCapture=window.VegasCapture||(()=>{
  // đã chặn / tắt GPS → dừng, hướng dẫn bật lại (không chấm khi chưa có vị trí — tránh chấm sai cơ sở)
  const LOC_HELP=/iPhone|iPad|iPod/i.test(navigator.userAgent||'')?'iPhone: Cài đặt › Quyền riêng tư & Bảo mật › Dịch vụ định vị: BẬT › Safari (hoặc Chrome) › "Khi dùng ứng dụng" và bật "Vị trí chính xác". Sau đó tải lại trang.':'Android: bật Vị trí (GPS) ở thanh thông báo; trong Chrome bấm biểu tượng ổ khóa/cài đặt cạnh địa chỉ › Quyền › Vị trí › Cho phép. Sau đó tải lại trang.';
  async function ensureLocation(){
-  if(!navigator.geolocation)throw new Error('Thiết bị không hỗ trợ định vị nên không chấm công được.');
+  if(!navigator.geolocation)throw new Error('Thiết bị không hỗ trợ định vị nên không chấm công được. [mã: GPS_UNSUPPORTED]');
   let state='';try{state=(await navigator.permissions.query({name:'geolocation'})).state;}catch(e){}
-  if(state==='denied')throw new Error('Web chưa được phép dùng vị trí nên không chấm công được. '+LOC_HELP);
-  const get=()=>new Promise((ok,bad)=>navigator.geolocation.getCurrentPosition(ok,e=>bad(new Error(e.code===1?'Bạn chưa cho phép vị trí nên không chấm công được. '+LOC_HELP:'Không lấy được vị trí — hãy BẬT Vị trí (GPS) trên điện thoại rồi thử lại. '+LOC_HELP)),{enableHighAccuracy:true,timeout:20000,maximumAge:0}));
+  if(state==='denied')throw new Error('Web chưa được phép dùng vị trí nên không chấm công được. '+LOC_HELP+' [mã: GPS_DENIED]');
+  const get=()=>new Promise((ok,bad)=>navigator.geolocation.getCurrentPosition(ok,e=>bad(new Error((e.code===1?'Bạn chưa cho phép vị trí nên không chấm công được. '+LOC_HELP+' [mã: GPS_DENIED]':'Không lấy được vị trí — hãy BẬT Vị trí (GPS) trên điện thoại rồi thử lại. '+LOC_HELP+' [mã: GPS_NO_FIX]'))),{enableHighAccuracy:true,timeout:20000,maximumAge:0}));
   if(state==='granted')return get();
   // Chưa hỏi: hiện hộp giải thích + nút để điện thoại bật hộp xin quyền (một số máy chỉ hỏi khi người dùng bấm)
   const o=document.createElement('div');o.setAttribute('role','dialog');o.style.cssText='position:fixed;inset:0;z-index:2147483600;display:grid;place-items:center;background:rgba(10,4,6,.86);padding:16px;font:15px system-ui,-apple-system,"Segoe UI",sans-serif;color:#fff';
