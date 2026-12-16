@@ -24,7 +24,9 @@ window.VegasCapture=window.VegasCapture||(()=>{
  // Máy không có WebGL thì dùng WASM rồi CPU
  // 12/12/2026: WebGL chỉ có số thực 16-bit (iPhone đời cũ, Android giá rẻ) làm mô hình tính SAI mà không báo lỗi → 'Chưa thấy khuôn mặt' dù mặt rõ. Bỏ qua WebGL đó, dùng WASM.
  const glOk=tf=>{try{return !!tf.env().getBool('WEBGL_RENDER_FLOAT32_CAPABLE');}catch(e){return false;}};
- const pickBackend=async(tf,skip)=>{try{tf.setWasmPaths&&tf.setWasmPaths(WASM);}catch(e){}for(const b of ['webgl','wasm','cpu']){if(skip&&skip.indexOf(b)>=0)continue;try{if(await tf.setBackend(b)){await tf.ready();if(tf.getBackend()!==b)continue;if(b==='webgl'&&!glOk(tf))continue;return b;}}catch(e){}}throw new Error('Thiết bị không chạy được bộ nhận diện khuôn mặt. [mã: NO_BACKEND]');};
+ // 16/12/2026: iPhone/iPad biên dịch shader WebGL rất lâu và KHÓA cả trang (đo thực tế tới ~1 phút ở "Đang khởi động bộ nhận diện") → iOS dùng WASM trước.
+ // WebGL: dùng chung shader cho mọi kích thước khung hình (WEBGL_USE_SHAPES_UNIFORMS) để không biên dịch lại liên tục khi quét.
+ const pickBackend=async(tf,skip)=>{try{tf.setWasmPaths&&tf.setWasmPaths(WASM);}catch(e){}try{tf.env().set('WEBGL_USE_SHAPES_UNIFORMS',true);}catch(e){}for(const b of (IOS?['wasm','webgl','cpu']:['webgl','wasm','cpu'])){if(skip&&skip.indexOf(b)>=0)continue;try{if(await tf.setBackend(b)){await tf.ready();if(tf.getBackend()!==b)continue;if(b==='webgl'&&!glOk(tf))continue;return b;}}catch(e){}}throw new Error('Thiết bị không chạy được bộ nhận diện khuôn mặt. [mã: NO_BACKEND]');};
  // Bộ dò SSD MobileNet v1 chính xác hơn TinyFaceDetector; máy yếu (CPU) thì dùng Tiny cho kịp 10 giây
  // Máy yếu (RAM ≤2 GB, chạy CPU, hoặc iPhone chạy WASM) dùng bộ dò Tiny nhẹ hơn ~5 MB; bộ tạo mô tả 128 chiều giữ nguyên nên vẫn khớp mẫu đã đăng ký
  const loadNets=async f=>{
